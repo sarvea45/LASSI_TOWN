@@ -12,3 +12,5 @@ python-jose[cryptography]
 python-multipart
 email-validator
 python-escpos
+
+schedule==1.2.1

@@ -11,3 +11,8 @@
     display: none;
   }
 }
+
+@media print {
+  #root > *:not(#printable-receipt) { display: none !important; }
+  body { margin: 0; padding: 0; background: white; color: black; }
+}

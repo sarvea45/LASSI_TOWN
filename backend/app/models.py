@@ -1,9 +1,38 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Column, String, Boolean, ForeignKey, DECIMAL, Integer, DateTime, Text
-from sqlalchemy.dialects.postgresql import UUID, ENUM, JSONB
+from sqlalchemy import Column, String, Boolean, ForeignKey, DECIMAL, Integer, DateTime, Text, JSON, Enum as SQLEnum
+from sqlalchemy.types import TypeDecorator, CHAR
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import relationship
 from .database import Base
+
+class GUID(TypeDecorator):
+    """Platform-independent GUID/UUID type.
+    Uses PostgreSQL's native UUID type if on postgresql dialect,
+    otherwise uses CHAR(36) on SQLite.
+    """
+    impl = CHAR
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == 'postgresql':
+            return dialect.type_descriptor(PG_UUID(as_uuid=True))
+        else:
+            return dialect.type_descriptor(CHAR(36))
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if dialect.name == 'postgresql':
+            return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+        return str(value)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if isinstance(value, uuid.UUID):
+            return value
+        return uuid.UUID(str(value))
 
 # ENUM definitions
 class RoleEnum(str):
@@ -36,20 +65,23 @@ class TransactionTypeEnum(str):
     PAYOUT = "PAYOUT"
     FLOAT = "FLOAT"
 
+def ColEnum(*values, name):
+    return SQLEnum(*values, name=name, native_enum=False)
+
 class User(Base):
     __tablename__ = "Users"
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    branch_id = Column(UUID(as_uuid=True), index=True) # Assuming branch is managed logically or in another unlisted table
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    branch_id = Column(GUID(), index=True, default=uuid.uuid4)
     name = Column(String, nullable=False)
-    role = Column(ENUM(RoleEnum.CASHIER, RoleEnum.MANAGER, RoleEnum.OWNER, name="role_enum"), nullable=False)
-    pin_code = Column(String, nullable=False) # Store hashed in production
+    role = Column(ColEnum(RoleEnum.CASHIER, RoleEnum.MANAGER, RoleEnum.OWNER, name="role_enum"), nullable=False)
+    pin_code = Column(String, nullable=False)
     email = Column(String, nullable=True)
     password_hash = Column(String, nullable=True)
     is_active = Column(Boolean, default=True)
 
 class Product(Base):
     __tablename__ = "Products"
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
     category = Column(String, nullable=False)
     name = Column(String, nullable=False)
     is_active = Column(Boolean, default=True)
@@ -58,8 +90,8 @@ class Product(Base):
 
 class ProductVariant(Base):
     __tablename__ = "Product_Variants"
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    product_id = Column(UUID(as_uuid=True), ForeignKey("Products.id"), nullable=False)
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    product_id = Column(GUID(), ForeignKey("Products.id"), nullable=False)
     variant_name = Column(String, nullable=False)
     base_price = Column(DECIMAL(10, 2), nullable=False)
     
@@ -67,26 +99,26 @@ class ProductVariant(Base):
 
 class Shift(Base):
     __tablename__ = "Shifts"
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    branch_id = Column(UUID(as_uuid=True), nullable=False)
-    opened_by = Column(UUID(as_uuid=True), ForeignKey("Users.id"), nullable=False)
-    closed_by = Column(UUID(as_uuid=True), ForeignKey("Users.id"), nullable=True)
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    branch_id = Column(GUID(), nullable=False, default=uuid.uuid4)
+    opened_by = Column(GUID(), ForeignKey("Users.id"), nullable=False)
+    closed_by = Column(GUID(), ForeignKey("Users.id"), nullable=True)
     opened_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     closed_at = Column(DateTime, nullable=True)
     float_amount = Column(DECIMAL(10, 2), nullable=False)
     actual_cash_counted = Column(DECIMAL(10, 2), nullable=True)
-    status = Column(ENUM(ShiftStatusEnum.OPEN, ShiftStatusEnum.CLOSED, name="shift_status_enum"), nullable=False)
+    status = Column(ColEnum(ShiftStatusEnum.OPEN, ShiftStatusEnum.CLOSED, name="shift_status_enum"), nullable=False)
 
 class Order(Base):
     __tablename__ = "Orders"
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
     display_id = Column(String, nullable=False, unique=True)
-    shift_id = Column(UUID(as_uuid=True), ForeignKey("Shifts.id"), nullable=True)
-    cashier_id = Column(UUID(as_uuid=True), ForeignKey("Users.id"), nullable=False)
-    order_type = Column(ENUM(OrderTypeEnum.DINE_IN, OrderTypeEnum.TAKEAWAY, OrderTypeEnum.DELIVERY, name="order_type_enum"), nullable=False)
+    shift_id = Column(GUID(), ForeignKey("Shifts.id"), nullable=True)
+    cashier_id = Column(GUID(), ForeignKey("Users.id"), nullable=False)
+    order_type = Column(ColEnum(OrderTypeEnum.DINE_IN, OrderTypeEnum.TAKEAWAY, OrderTypeEnum.DELIVERY, name="order_type_enum"), nullable=False)
     table_number = Column(Integer, nullable=True)
-    order_source = Column(ENUM(OrderSourceEnum.IN_STORE, OrderSourceEnum.SWIGGY, OrderSourceEnum.ZOMATO, name="order_source_enum"), nullable=False)
-    payment_method = Column(ENUM(PaymentMethodEnum.CASH, PaymentMethodEnum.UPI, PaymentMethodEnum.CARD, PaymentMethodEnum.THIRD_PARTY, name="payment_method_enum"), nullable=False)
+    order_source = Column(ColEnum(OrderSourceEnum.IN_STORE, OrderSourceEnum.SWIGGY, OrderSourceEnum.ZOMATO, name="order_source_enum"), nullable=False)
+    payment_method = Column(ColEnum(PaymentMethodEnum.CASH, PaymentMethodEnum.UPI, PaymentMethodEnum.CARD, PaymentMethodEnum.THIRD_PARTY, name="payment_method_enum"), nullable=False)
     subtotal = Column(DECIMAL(10, 2), nullable=False)
     tax_total = Column(DECIMAL(10, 2), nullable=False)
     net_total = Column(DECIMAL(10, 2), nullable=False)
@@ -99,9 +131,9 @@ class Order(Base):
 
 class OrderItem(Base):
     __tablename__ = "Order_Items"
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    order_id = Column(UUID(as_uuid=True), ForeignKey("Orders.id"), nullable=False)
-    variant_id = Column(UUID(as_uuid=True), ForeignKey("Product_Variants.id"), nullable=False)
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    order_id = Column(GUID(), ForeignKey("Orders.id"), nullable=False)
+    variant_id = Column(GUID(), ForeignKey("Product_Variants.id"), nullable=False)
     qty = Column(Integer, nullable=False)
     unit_price_at_sale = Column(DECIMAL(10, 2), nullable=False)
     cgst_rate = Column(DECIMAL(5, 2), nullable=False)
@@ -112,10 +144,10 @@ class OrderItem(Base):
 
 class CashLedger(Base):
     __tablename__ = "Cash_Ledger"
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    shift_id = Column(UUID(as_uuid=True), ForeignKey("Shifts.id"), nullable=True)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("Users.id"), nullable=False)
-    transaction_type = Column(ENUM(TransactionTypeEnum.SALE, TransactionTypeEnum.PAYOUT, TransactionTypeEnum.FLOAT, name="transaction_type_enum"), nullable=False)
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    shift_id = Column(GUID(), ForeignKey("Shifts.id"), nullable=True)
+    user_id = Column(GUID(), ForeignKey("Users.id"), nullable=False)
+    transaction_type = Column(ColEnum(TransactionTypeEnum.SALE, TransactionTypeEnum.PAYOUT, TransactionTypeEnum.FLOAT, name="transaction_type_enum"), nullable=False)
     amount = Column(DECIMAL(10, 2), nullable=False)
     category = Column(String, nullable=False)
     notes = Column(Text, nullable=True)
@@ -123,11 +155,20 @@ class CashLedger(Base):
 
 class AuditLog(Base):
     __tablename__ = "Audit_Logs"
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("Users.id"), nullable=False)
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id = Column(GUID(), ForeignKey("Users.id"), nullable=False)
     action = Column(String, nullable=False)
     table_name = Column(String, nullable=False)
-    record_id = Column(UUID(as_uuid=True), nullable=False)
-    old_data = Column(JSONB, nullable=True)
-    new_data = Column(JSONB, nullable=True)
+    record_id = Column(GUID(), nullable=False)
+    old_data = Column(JSON, nullable=True)
+    new_data = Column(JSON, nullable=True)
     timestamp = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+class RestaurantTable(Base):
+    __tablename__ = "restaurant_tables"
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    table_number = Column(Integer, nullable=False)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+    is_occupied = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

@@ -11,6 +11,12 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lassi_user -d lassitown"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+      start_period: 3s
 
   backend:
     build: ./backend
@@ -18,12 +24,19 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     volumes:
       - ./backend:/app
+      - ./backups:/backups
     ports:
       - "8000:8000"
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     environment:
       - DATABASE_URL=postgresql+psycopg2://lassi_user:lassi_password@db:5432/lassitown
+      - DB_HOST=db
+      - DB_PORT=5432
+      - POSTGRES_USER=lassi_user
+      - POSTGRES_PASSWORD=lassi_password
+      - POSTGRES_DB=lassitown
     restart: unless-stopped
 
   frontend:
@@ -38,6 +51,24 @@ services:
       - VITE_API_BASE_URL=http://localhost:8000
     depends_on:
       - backend
+    restart: unless-stopped
+
+  backup:
+    build: ./backend
+    container_name: lassitown_backup
+    command: python backup.py
+    volumes:
+      - ./backend:/app
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+      - POSTGRES_USER=lassi_user
+      - POSTGRES_PASSWORD=lassi_password
+      - POSTGRES_DB=lassitown
     restart: unless-stopped
 
 volumes:

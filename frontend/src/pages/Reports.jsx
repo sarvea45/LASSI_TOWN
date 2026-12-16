@@ -105,6 +105,24 @@ export default function Reports() {
     document.body.removeChild(link);
   };
 
+  const exportItemWiseToCSV = () => {
+    const headers = ['Item Name', 'Category', 'Qty Sold', 'Revenue'];
+    const rows = itemWiseData.map(item => [
+      `"${(item.item_name || '').replace(/"/g, '""')}"`,
+      `"${(item.category || '').replace(/"/g, '""')}"`,
+      item.total_quantity_sold,
+      (item.total_revenue_generated || 0).toFixed(2)
+    ].join(','));
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(','), ...rows].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `Product_Mix_${startDate}_to_${endDate}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   if (loading && salesData.transactions.length === 0) {
     return <div className="p-8 text-slate-500 font-bold">Loading analytics...</div>;
   }
@@ -118,7 +136,7 @@ export default function Reports() {
 
   const renderSalesSummary = () => (
     <>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 mb-8">
         <div className="bg-gradient-to-br from-blue-600 to-blue-800 rounded-xl p-6 shadow text-white flex flex-col justify-center">
           <div className="text-blue-200 font-bold text-sm mb-2 uppercase tracking-wide">Total Revenue</div>
           <div className="text-5xl font-black">₹{salesData.total_revenue.toFixed(2)}</div>
@@ -160,7 +178,7 @@ export default function Reports() {
           <h2 className="text-lg font-black text-slate-800">Transactions List</h2>
         </div>
         <div className="overflow-x-auto max-h-[60vh]">
-          <table className="w-full text-left text-sm text-slate-600 relative">
+          <div className="w-full overflow-x-auto"><table className="w-full text-left text-sm text-slate-600 relative">
             <thead className="bg-slate-100 text-slate-500 uppercase font-black text-xs sticky top-0 z-10 shadow-sm">
               <tr>
                 <th className="px-6 py-3">Date & Time</th>
@@ -195,7 +213,7 @@ export default function Reports() {
                 ))
               )}
             </tbody>
-          </table>
+          </table></div>
         </div>
       </div>
     </>
@@ -231,16 +249,16 @@ export default function Reports() {
         <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
           <h2 className="text-lg font-black text-slate-800">Product Mix / Item Sales</h2>
           <div className="flex gap-2">
-             <button className="flex items-center gap-1 bg-white border border-slate-300 hover:bg-slate-100 px-3 py-1.5 rounded text-xs font-bold text-slate-700 transition-colors">
+             <button onClick={exportItemWiseToCSV} className="flex items-center gap-1 bg-white border border-slate-300 hover:bg-slate-100 px-3 py-1.5 rounded text-xs font-bold text-slate-700 transition-colors">
                <Download size={14} /> Export CSV
              </button>
-             <button className="flex items-center gap-1 bg-white border border-slate-300 hover:bg-slate-100 px-3 py-1.5 rounded text-xs font-bold text-slate-700 transition-colors">
+             <button onClick={() => window.print()} className="flex items-center gap-1 bg-white border border-slate-300 hover:bg-slate-100 px-3 py-1.5 rounded text-xs font-bold text-slate-700 transition-colors">
                <Printer size={14} /> Print Report
              </button>
           </div>
         </div>
         <div className="overflow-x-auto max-h-[60vh]">
-          <table className="w-full text-left text-sm text-slate-600 relative">
+          <div className="w-full overflow-x-auto"><table className="w-full text-left text-sm text-slate-600 relative">
             <thead className="bg-slate-100 text-slate-500 uppercase font-black text-xs sticky top-0 z-10 shadow-sm">
               <tr>
                 <th className="px-6 py-3 cursor-pointer hover:text-slate-700">Item Name</th>
@@ -271,7 +289,7 @@ export default function Reports() {
                 ))
               )}
             </tbody>
-          </table>
+          </table></div>
         </div>
       </div>
     </>
@@ -306,7 +324,7 @@ export default function Reports() {
           <h2 className="text-lg font-black text-slate-800">Discounts & Voids Log</h2>
         </div>
         <div className="overflow-x-auto max-h-[60vh]">
-          <table className="w-full text-left text-sm text-slate-600 relative">
+          <div className="w-full overflow-x-auto"><table className="w-full text-left text-sm text-slate-600 relative">
             <thead className="bg-slate-100 text-slate-500 uppercase font-black text-xs sticky top-0 z-10 shadow-sm">
               <tr>
                 <th className="px-6 py-3">Date & Time</th>
@@ -341,7 +359,7 @@ export default function Reports() {
                 ))
               )}
             </tbody>
-          </table>
+          </table></div>
         </div>
       </div>
     </>
@@ -359,7 +377,7 @@ export default function Reports() {
           </p>
         </div>
         
-        <div className="flex flex-col items-end gap-3">
+        <div className="flex flex-col sm:flex-row flex-wrap items-start sm:items-center gap-2">
           {/* Quick Pills */}
           <div className="flex gap-2">
             {['Today', 'Yesterday', 'Last 7 Days', 'This Month'].map(pill => (
@@ -406,7 +424,7 @@ export default function Reports() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 mb-6 border-b border-slate-300">
+      <div className="flex gap-1 mb-6 border-b border-slate-300 overflow-x-auto whitespace-nowrap scrollbar-hide">
         <button 
           onClick={() => setActiveTab('summary')}
           className={`flex items-center gap-2 px-6 py-3 font-black text-sm transition-colors border-b-2 ${activeTab === 'summary' ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
@@ -437,3 +455,4 @@ export default function Reports() {
     </div>
   );
 }
+

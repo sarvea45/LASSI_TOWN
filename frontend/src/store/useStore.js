@@ -33,6 +33,58 @@ const useStore = create((set, get) => ({
   setAuth: (authData) => set({ auth: authData }),
   clearAuth: () => set({ auth: { token: null, user_id: null, role: null, branch_id: null } }),
 
+  
+  deleteTable: (id) => set((state) => {
+    const newTables = { ...state.tables };
+    delete newTables[id];
+    return { tables: newTables };
+  }),
+  syncTables: (dbTableList) => set((state) => {
+    if (!Array.isArray(dbTableList)) return state;
+    const newTables = { ...state.tables };
+    const validKeys = new Set(['DIRECT']);
+
+    dbTableList.forEach(item => {
+      const key = item.name || `Table ${item.table_number}`;
+      validKeys.add(key);
+      if (item.table_number) validKeys.add(item.table_number.toString());
+
+      const targetKey = item.table_number ? item.table_number.toString() : key;
+      if (!newTables[targetKey]) {
+        newTables[targetKey] = {
+          id: targetKey,
+          dbId: item.id,
+          name: item.name || `Table ${targetKey}`,
+          table_number: item.table_number,
+          status: item.is_occupied ? 'RUNNING_KOT' : 'BLANK',
+          startTime: null,
+          cart: [],
+          discount: { type: 'NONE', value: 0 },
+          isNC: false,
+          orderConfig: { order_type: 'DINE_IN', table_number: targetKey }
+        };
+      } else {
+        newTables[targetKey] = {
+          ...newTables[targetKey],
+          dbId: item.id,
+          name: item.name || newTables[targetKey].name || `Table ${targetKey}`,
+          table_number: item.table_number || newTables[targetKey].table_number
+        };
+      }
+    });
+
+    // Remove obsolete empty tables
+    Object.keys(newTables).forEach(k => {
+      if (k === 'DIRECT') return;
+      const t = newTables[k];
+      const isStillInDb = validKeys.has(k) || (t.name && validKeys.has(t.name)) || (t.table_number && validKeys.has(t.table_number.toString()));
+      if (!isStillInDb && t.status === 'BLANK' && (!t.cart || t.cart.length === 0)) {
+        delete newTables[k];
+      }
+    });
+
+    return { tables: newTables };
+  }),
   addTable: (id) => set((state) => {
     if (state.tables[id]) return state;
     return {

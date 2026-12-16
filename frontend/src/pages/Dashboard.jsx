@@ -1,18 +1,31 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useStore from '../store/useStore';
-import { LogOut, DollarSign } from 'lucide-react';
+import { LogOut, DollarSign , Trash2 } from 'lucide-react';
 import api from '../api';
 
 export default function Dashboard() {
-  const { tables, setActiveTable, setOrderConfig, clearAuth, addTable } = useStore();
+  const { tables, setActiveTable, setOrderConfig, clearAuth, addTable, syncTables, deleteTable: deleteTableStore } = useStore();
   const navigate = useNavigate();
   const [now, setNow] = useState(Date.now());
+  const [dbTables, setDbTables] = useState([]);
   const [showAddTableModal, setShowAddTableModal] = useState(false);
   const [newTableId, setNewTableId] = useState('');
   
   const [showLedgerModal, setShowLedgerModal] = useState(false);
   const [ledgerForm, setLedgerForm] = useState({ amount: '', transaction_type: 'PAYOUT', notes: '' });
+
+  const fetchDbTables = async () => {
+    try {
+      const res = await api.getTables();
+      if (res.data && Array.isArray(res.data)) {
+        setDbTables(res.data);
+        if (syncTables) syncTables(res.data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch tables:', err);
+    }
+  };
 
   const handleLedgerSubmit = async (e) => {
     e.preventDefault();
@@ -32,6 +45,7 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
+    fetchDbTables();
     const timer = setInterval(() => setNow(Date.now()), 60000); // update every minute
     return () => clearInterval(timer);
   }, []);
@@ -41,21 +55,40 @@ export default function Dashboard() {
     navigate('/pos');
   };
 
+  const handleDeleteTable = async (e, key, dbId) => {
+    e.stopPropagation();
+    if (!window.confirm(`Are you sure you want to delete table "${key}"?`)) return;
+    try {
+      await api.deleteTable(dbId || key);
+      await fetchDbTables();
+      if (deleteTableStore) deleteTableStore(key);
+    } catch (err) {
+      console.error(err);
+      alert(err.response?.data?.detail || 'Cannot delete table');
+    }
+  };
+
   const handleDirectOrder = (type) => {
     setActiveTable('DIRECT');
     setOrderConfig('DIRECT', { order_type: type, table_number: '' });
     navigate('/pos');
   };
 
-  const handleAddTable = (e) => {
+  const handleAddTable = async (e) => {
     e.preventDefault();
     if (!newTableId.trim()) return;
-    addTable(newTableId.trim());
+    try {
+      await api.createTable(newTableId.trim());
+      await fetchDbTables();
+    } catch (err) {
+      addTable(newTableId.trim());
+    }
     setShowAddTableModal(false);
     setNewTableId('');
   };
 
   const calculateAmount = (cart) => {
+    if (!cart || !Array.isArray(cart)) return 0;
     const subtotal = cart.reduce((acc, item) => acc + (item.price * item.qty), 0);
     const tax = subtotal * 0.05;
     return subtotal + tax;
@@ -67,7 +100,13 @@ export default function Dashboard() {
     return `${diffMins} Min`;
   };
 
-  const tableKeys = Object.keys(tables).filter(k => k !== 'DIRECT');
+  const renderTables = dbTables.length > 0 
+    ? dbTables 
+    : Object.keys(tables).filter(k => k !== 'DIRECT').map(k => ({
+        id: k,
+        name: `Table ${k}`,
+        table_number: parseInt(k) || null
+      }));
 
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-slate-100 select-none font-sans">
@@ -143,7 +182,7 @@ export default function Dashboard() {
       )}
 
       {/* Header Bar */}
-      <header className="shrink-0 border-b border-slate-300 shadow-sm flex justify-between items-center px-6 py-4 bg-white">
+      <header className="shrink-0 border-b border-slate-300 shadow-sm flex flex-wrap md:flex-nowrap justify-between items-center px-2 md:px-6 py-2 md:py-4 gap-2 bg-white">
         <div className="flex items-center gap-6">
           <button onClick={clearAuth} className="p-2 text-slate-400 hover:text-red-500 transition-colors">
             <LogOut size={28} />
@@ -157,10 +196,13 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="flex gap-3">
-          <button onClick={() => handleDirectOrder('DELIVERY')} className="px-6 py-2 bg-slate-800 text-white font-bold rounded shadow hover:bg-slate-700">
+          <button onClick={() => setShowLedgerModal(true)} className="px-2 py-1 text-sm md:px-4 md:py-2 bg-amber-600 text-white font-bold rounded shadow hover:bg-amber-500 flex items-center gap-1">
+            <DollarSign size={16} /> Petty Cash
+          </button>
+          <button onClick={() => handleDirectOrder('DELIVERY')} className="px-2 py-1 text-sm md:px-6 md:py-2 bg-slate-800 text-white font-bold rounded shadow hover:bg-slate-700">
             Delivery
           </button>
-          <button onClick={() => handleDirectOrder('TAKEAWAY')} className="px-6 py-2 bg-slate-800 text-white font-bold rounded shadow hover:bg-slate-700">
+          <button onClick={() => handleDirectOrder('TAKEAWAY')} className="px-2 py-1 text-sm md:px-6 md:py-2 bg-slate-800 text-white font-bold rounded shadow hover:bg-slate-700">
             Take Away
           </button>
           <button onClick={() => setShowAddTableModal(true)} className="px-6 py-2 bg-blue-600 text-white font-bold rounded shadow hover:bg-blue-500">
@@ -170,12 +212,18 @@ export default function Dashboard() {
       </header>
 
       {/* Table Grid */}
-      <div className="flex-1 overflow-y-auto p-6">
-        <div className="grid grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-4">
-          {tableKeys.map((key) => {
-            const t = tables[key];
-            const isBlank = t.status === 'BLANK';
-            const isRunning = t.status === 'RUNNING_KOT';
+      <div className="flex-1 overflow-y-auto p-2 md:p-6">
+        <div className="grid grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-2 md:gap-4 p-2 md:p-6">
+          {renderTables.map((tableItem) => {
+            const key = tableItem.table_number ? tableItem.table_number.toString() : tableItem.name;
+            const t = tables[key] || tables[tableItem.name] || {
+              id: key,
+              status: tableItem.is_occupied ? 'RUNNING_KOT' : 'BLANK',
+              startTime: null,
+              cart: []
+            };
+            const isBlank = t.status === 'BLANK' && (!t.cart || t.cart.length === 0);
+            const isRunning = t.status === 'RUNNING_KOT' || (!isBlank && t.status !== 'PRINTED_BILL');
             const isPrinted = t.status === 'PRINTED_BILL';
 
             let bgClass = 'bg-slate-200 border-transparent hover:bg-slate-300';
@@ -184,7 +232,7 @@ export default function Dashboard() {
 
             return (
               <div 
-                key={key}
+                key={tableItem.id || key}
                 onClick={() => handleTableClick(key)}
                 className={`relative h-28 rounded-lg shadow-sm flex flex-col justify-center items-center cursor-pointer transition-transform active:scale-95 border-2 ${bgClass}`}
               >
@@ -194,9 +242,15 @@ export default function Dashboard() {
                   </span>
                 )}
                 
-                <span className={`text-4xl font-black ${isBlank ? 'text-slate-500' : (isPrinted ? 'text-yellow-900' : 'text-green-900')}`}>
-                  {key}
+                <span className={`text-2xl md:text-3xl font-black text-center px-1 ${isBlank ? 'text-slate-500' : (isPrinted ? 'text-yellow-900' : 'text-green-900')}`}>
+                  {tableItem.name || `Table ${key}`}
                 </span>
+
+                {isBlank && (
+                  <button onClick={(e) => handleDeleteTable(e, key, tableItem.id)} className="absolute top-2 right-2 text-slate-400 hover:text-red-500 bg-white/50 rounded p-1 hover:bg-white z-10 transition-colors">
+                    <Trash2 size={16} />
+                  </button>
+                )}
 
                 {!isBlank && (
                   <span className={`absolute bottom-2 right-2 text-sm font-black ${isPrinted ? 'text-yellow-900' : 'text-green-900'}`}>
@@ -211,3 +265,5 @@ export default function Dashboard() {
     </div>
   );
 }
+
+

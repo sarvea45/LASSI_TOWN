@@ -67,3 +67,20 @@ def update_user(user_id: UUID, user_update: UserUpdate, db: Session = Depends(ge
     db.commit()
     db.refresh(db_user)
     return db_user
+
+
+@router.delete("/{user_id}")
+def delete_user(user_id: UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    if str(user_id) == str(current_user.id):
+        raise HTTPException(status_code=403, detail="Cannot delete your own account")
+        
+    db_user = db.query(User).filter(User.id == user_id).first()
+    if not db_user:
+        raise HTTPException(status_code=404, detail="User not found")
+        
+    if db_user.role == "OWNER":
+        raise HTTPException(status_code=403, detail="Cannot delete an OWNER account")
+        
+    db.delete(db_user)
+    db.commit()
+    return {"detail": "User deleted"}

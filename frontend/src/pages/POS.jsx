@@ -1,7 +1,8 @@
-﻿import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import useStore from '../store/useStore';
+import useMenuRealtime from '../hooks/useMenuRealtime';
 import { ArrowLeft, Plus, Minus, Trash2, UtensilsCrossed, Search, Pause, Activity, ListOrdered, RefreshCw, Scissors, Gift } from 'lucide-react';
 
 export default function POS() {
@@ -10,6 +11,7 @@ export default function POS() {
   const [activeCategory, setActiveCategory] = useState('');
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [showMobileCart, setShowMobileCart] = useState(false);
   const [toast, setToast] = useState('');
   
   // Modals
@@ -19,6 +21,9 @@ export default function POS() {
   const [showDiscountModal, setShowDiscountModal] = useState(false);
   const [discountType, setDiscountTypeModal] = useState('PERCENT'); // PERCENT or FLAT
   const [discountValue, setDiscountValueModal] = useState('');
+
+  const [showSplitModal, setShowSplitModal] = useState(false);
+  const [splitCount, setSplitCount] = useState(2);
 
   const [paymentMethod, setPaymentMethod] = useState('CASH');
   
@@ -35,6 +40,20 @@ export default function POS() {
   const [showLiveView, setShowLiveView] = useState(false);
   const [showOrdersDrawer, setShowOrdersDrawer] = useState(false);
   const [todayOrders, setTodayOrders] = useState([]);
+  const [directPrinterActive, setDirectPrinterActive] = useState(false);
+  const [togglingProductId, setTogglingProductId] = useState(null);
+
+  const fetchPrinterStatus = async () => {
+    try {
+      const res = await api.getPrinters();
+      const cfg = res.data?.config || {};
+      const active = cfg.mode !== 'BROWSER' && Boolean(cfg.resolved_printer);
+      setDirectPrinterActive(active);
+      return active;
+    } catch (e) {
+      return false;
+    }
+  };
 
   const fetchTodayOrders = async () => {
     try {
@@ -59,19 +78,20 @@ export default function POS() {
 
   useEffect(() => {
     fetchProducts();
+    fetchPrinterStatus();
     if (searchInputRef.current) searchInputRef.current.focus();
   }, []);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (selectedProduct || showSettleModal || showDiscountModal) return; 
+      if (selectedProduct || showSettleModal || showDiscountModal || showSplitModal) return; 
       if (e.key === 'F4') { e.preventDefault(); handleKOT(); }
       if (e.key === 'F8') { e.preventDefault(); handlePrintBill(); }
-      if (e.key === 'F9') { e.preventDefault(); setShowSettleModal(true); }
+      if (e.key === 'F9') { e.preventDefault(); openSettleModal(); }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cart, selectedProduct, showSettleModal, showDiscountModal]);
+  }, [cart, selectedProduct, showSettleModal, showDiscountModal, showSplitModal]);
 
   const fetchProducts = async () => {
     try {
@@ -79,13 +99,48 @@ export default function POS() {
       setProducts(res.data);
       const uniqueCats = [...new Set(res.data.map(p => p.category))];
       setCategories(uniqueCats);
-      if (uniqueCats.length > 0) setActiveCategory(uniqueCats[0]);
+      setActiveCategory(prev => (prev && uniqueCats.includes(prev)) ? prev : (uniqueCats[0] || ''));
     } catch (err) {
       console.error(err);
     }
   };
 
+  const { isLive: isMenuLive } = useMenuRealtime({
+    onAvailabilityChange: ({ product_id, name, is_active }) => {
+      setProducts(prev => prev.map(p => (p.id === product_id ? { ...p, is_active } : p)));
+      setToast(`${name || 'Item'} is now ${is_active ? 'IN STOCK (ON)' : 'OUT OF STOCK (OFF)'}`);
+      setTimeout(() => setToast(''), 2500);
+    },
+    onMenuUpdated: () => {
+      fetchProducts();
+    }
+  });
+
+  const handleToggleAvailability = async (e, product) => {
+    e.stopPropagation();
+    const nextActive = !product.is_active;
+    setTogglingProductId(product.id);
+    setProducts(prev => prev.map(p => (p.id === product.id ? { ...p, is_active: nextActive } : p)));
+    try {
+      const res = await api.toggleProductAvailability(product.id, nextActive);
+      setProducts(prev => prev.map(p => (p.id === product.id ? res.data : p)));
+      setToast(`${product.name} marked ${nextActive ? 'IN STOCK (ON)' : 'OUT OF STOCK (OFF)'}`);
+      setTimeout(() => setToast(''), 2000);
+    } catch (err) {
+      setProducts(prev => prev.map(p => (p.id === product.id ? { ...p, is_active: product.is_active } : p)));
+      setToast(err.response?.data?.detail || 'Failed to update item availability');
+      setTimeout(() => setToast(''), 2500);
+    } finally {
+      setTogglingProductId(null);
+    }
+  };
+
   const handleProductClick = (product) => {
+    if (!product.is_active) {
+      setToast(`${product.name} is OUT OF STOCK. Turn ON its switch to sell.`);
+      setTimeout(() => setToast(''), 2000);
+      return;
+    }
     if (product.variants.length === 1) {
       addToTable(activeTableId, {
         variant_id: product.variants[0].id,
@@ -131,17 +186,22 @@ export default function POS() {
   const getFilteredProducts = () => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) {
-      return products.filter(p => p.is_active && p.category === activeCategory);
+      return products
+        .filter(p => p.category === activeCategory)
+        .sort((a, b) => Number(b.is_active) - Number(a.is_active));
     }
     
-    // Score all active products
+    // Score all matching products (keep active items ranked before out-of-stock items)
     const scored = products
-      .filter(p => p.is_active)
       .map(p => ({ product: p, score: getRelevanceScore(p, q) }))
       .filter(item => item.score > 0);
       
-    // Sort descending by score
-    scored.sort((a, b) => b.score - a.score);
+    scored.sort((a, b) => {
+      if (b.product.is_active !== a.product.is_active) {
+        return Number(b.product.is_active) - Number(a.product.is_active);
+      }
+      return b.score - a.score;
+    });
     
     return scored.map(item => item.product);
   };
@@ -250,8 +310,9 @@ export default function POS() {
     return getLiveMetrics();
   }, [showLiveView, tables, heldOrders]);
 
-  const doPrint = (itemsToPrint, isEstimate, displayId = null, existingWindow = null) => {
-    if (itemsToPrint.length === 0) return;
+  const doPrint = (itemsToPrint, printMode = 'BILL_ONLY', displayId = null, billItemsOverride = null, existingWindow = null) => {
+    const billItemsList = billItemsOverride || itemsToPrint;
+    if (itemsToPrint.length === 0 && billItemsList.length === 0) return;
     const printWindow = existingWindow || window.open('', '_blank', 'width=400,height=600');
     if (!printWindow) {
       alert("Popup blocked! Please allow popups for this site to print receipts.");
@@ -264,21 +325,26 @@ export default function POS() {
     const tokenNo = activeTableId !== 'DIRECT' ? `T-${activeTableId}` : "DIRECT";
     const billNo = displayId || "ESTIMATE";
     const cashierName = "Admin";
-    const totalQty = itemsToPrint.reduce((acc, item) => acc + item.qty, 0);
+    const kotTotalQty = itemsToPrint.reduce((acc, item) => acc + item.qty, 0);
+    const totalQty = billItemsList.reduce((acc, item) => acc + item.qty, 0);
     const dashedLine = `<div>------------------------------------------</div>`;
-    const isKOTOnly = isEstimate && !displayId;
+    const includeKOT = printMode === 'BOTH' || printMode === 'KOT_ONLY';
+    const includeBill = printMode === 'BOTH' || printMode === 'BILL_ONLY';
 
-    let kotItemsHtml = itemsToPrint.map(item => `
-      <div style="display: flex; justify-content: space-between;">
-        <span style="flex: 1; text-align: left;">${item.name}</span>
-        <span style="flex: 0 0 30%; text-align: center;">${item.special_notes || '-'}</span>
-        <span style="flex: 0 0 15%; text-align: right;">${item.qty}</span>
-      </div>
-    `).join('');
+    let kotItemsHtml = '';
+    if (includeKOT) {
+      kotItemsHtml = itemsToPrint.map(item => `
+        <div style="display: flex; justify-content: space-between;">
+          <span style="flex: 1; text-align: left;">${item.name}</span>
+          <span style="flex: 0 0 30%; text-align: center;">${item.special_notes || '-'}</span>
+          <span style="flex: 0 0 15%; text-align: right;">${item.qty}</span>
+        </div>
+      `).join('');
+    }
 
     let billItemsHtml = '';
-    if (!isKOTOnly) {
-      billItemsHtml = itemsToPrint.map((item, idx) => `
+    if (includeBill) {
+      billItemsHtml = billItemsList.map((item, idx) => `
         <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
           <span style="flex: 0 0 10%; text-align: left;">${idx + 1}</span>
           <span style="flex: 1; text-align: left;">${item.name}</span>
@@ -295,15 +361,28 @@ export default function POS() {
         <head>
           <title>Receipt</title>
           <style>
-            @page { margin: 0; }
-            body { font-family: 'Courier New', Courier, monospace; width: 300px; margin: 0 auto; padding: 10px; font-size: 12px; line-height: 1.2; }
-            .center { text-align: center; }
-            .bold { font-weight: bold; }
-            .flex-between { display: flex; justify-content: space-between; }
-            @media print { .page-break { page-break-after: always; } body { padding: 0; } }
-          </style>
+              @page { margin: 0; }
+              body { font-family: 'Courier New', Courier, monospace; width: 80mm; margin: 0 auto; padding: 10px; font-size: 12px; line-height: 1.2; color: #000; background: #fff; }
+              .center { text-align: center; }
+              .bold { font-weight: bold; }
+              .flex-between { display: flex; justify-content: space-between; }
+              @media print { 
+                @page { margin: 0; }
+                body { 
+                  width: 80mm !important; 
+                  margin: 0 !important; 
+                  padding: 0 !important; 
+                  color: #000 !important;
+                  background: #fff !important;
+                  -webkit-print-color-adjust: exact;
+                }
+                .page-break { page-break-after: always; } 
+                nav, button, header, footer, .no-print { display: none !important; }
+              }
+            </style>
         </head>
         <body>
+          ${!includeKOT ? '' : `
           <div class="center">
             <div>${dateStr}</div>
             <div class="bold" style="font-size: 16px; margin-top: 5px;">KOT - ${tokenNo}</div>
@@ -319,11 +398,11 @@ export default function POS() {
           ${dashedLine}
           ${kotItemsHtml}
           ${dashedLine}
-          <div class="flex-between bold"><span></span><span>Total Qty: ${totalQty}</span></div>
+          <div class="flex-between bold"><span></span><span>Total Qty: ${kotTotalQty}</span></div>
+          `}
           
-          ${isKOTOnly ? '' : `
-          <br><br>
-          <div style="page-break-after: always;"></div>
+          ${!includeBill ? '' : `
+          ${includeKOT ? '<br><br><div style="page-break-after: always;"></div>' : ''}
           <div class="center bold" style="font-size: 18px; text-transform: uppercase;">Lassi town</div>
           <div class="center" style="font-size: 10px; margin: 5px 0;">D.no 10-57/1, Near SKBR Collage Road,<br>Amalapuram, Edarapalle-533201.</div>
           <div class="center bold">G.S.T - 37CSKPN0627A1ZZ</div>
@@ -396,38 +475,88 @@ export default function POS() {
     }, 300);
   };
 
-  const handleKOT = () => {
+  const buildPrintPayload = (itemsList, extra = {}) => ({
+    token_no: activeTableId !== 'DIRECT' ? `T-${activeTableId}` : 'DIRECT',
+    display_id: null,
+    order_type: orderConfig.order_type,
+    table_number: orderConfig.table_number ? String(orderConfig.table_number) : '',
+    payment_method: isNC ? 'CASH' : paymentMethod,
+    is_nc: isNC,
+    raw_subtotal: rawSubtotal,
+    discount_amount: discountAmount,
+    cgst,
+    sgst,
+    total,
+    items: itemsList.map(i => ({
+      name: i.name,
+      qty: i.qty,
+      price: Number(i.price || 0),
+      special_notes: i.special_notes || ''
+    })),
+    ...extra
+  });
+
+  const handleKOT = async () => {
     const unprinted = cart.filter(i => !i.printed_in_kot);
     if (unprinted.length === 0) {
       setToast('No new items to KOT!');
       setTimeout(() => setToast(''), 2000);
       return;
     }
+
+    if (directPrinterActive) {
+      try {
+        const res = await api.printKOTDirect(buildPrintPayload(unprinted, {
+          include_bill: true,
+          bill_items: cart.map(i => ({
+            name: i.name,
+            qty: i.qty,
+            price: Number(i.price || 0),
+            special_notes: i.special_notes || ''
+          }))
+        }));
+        if (res.data?.printed_directly) {
+          markTableKOTPrinted(activeTableId);
+          setToast(`KOT & Bill sent to ${res.data.printer}`);
+          setTimeout(() => setToast(''), 2500);
+          return;
+        }
+      } catch (err) {
+        alert(err.response?.data?.detail || 'Direct KOT & Bill print failed. Opening browser print instead.');
+      }
+    }
+
     markTableKOTPrinted(activeTableId);
-    setToast('KOT Printed');
+    setToast('KOT & Bill Printed');
     setTimeout(() => setToast(''), 2000);
-    
-    // Print unblocked
-    doPrint(unprinted, true);
+    doPrint(unprinted, 'BOTH', null, cart);
   };
 
-  const handlePrintBill = () => {
+  const handlePrintBill = async () => {
     if (cart.length === 0) return;
+
+    if (directPrinterActive) {
+      try {
+        const res = await api.printBillDirect(buildPrintPayload(cart));
+        if (res.data?.printed_directly) {
+          markTableBillPrinted(activeTableId);
+          setToast(`Bill sent to ${res.data.printer}`);
+          setTimeout(() => setToast(''), 2500);
+          return;
+        }
+      } catch (err) {
+        alert(err.response?.data?.detail || 'Direct Bill print failed. Opening browser print instead.');
+      }
+    }
+
     markTableBillPrinted(activeTableId);
     setToast('Bill Printed');
     setTimeout(() => setToast(''), 2000);
-    
-    // Print unblocked
-    doPrint(cart, true);
+    doPrint(cart, 'BILL_ONLY');
   };
 
-  const handleSettleConfirm = async () => {
-    // OPEN SYNCHRONOUSLY to bypass popup blockers before the await
-    const preOpenedWindow = window.open('', '_blank', 'width=400,height=600');
-    if (preOpenedWindow) {
-      preOpenedWindow.document.write('Processing payment...');
-    }
-    
+  const handleSettle = async () => {
+    if (cart.length === 0) return;
     try {
       const payload = {
         order_type: orderConfig.order_type,
@@ -435,28 +564,46 @@ export default function POS() {
         order_source: 'IN_STORE',
         payment_method: isNC ? 'CASH' : paymentMethod,
         discount_amount: discountAmount,
-          is_nc: isNC,
-          items: cart.map(i => ({ variant_id: i.variant_id, qty: i.qty, special_notes: i.special_notes }))
+        is_nc: isNC,
+        items: cart.map(i => ({ variant_id: i.variant_id, qty: i.qty, special_notes: i.special_notes }))
       };
-      
-      // Capture current cart for printing before it clears
-      const currentCart = [...cart];
-      
+
       const res = await api.post('/api/orders', payload);
-      
-      // STATE UPDATES FIRST: Clear the modal and the table instantly
+
+      // 1. Close modal if open
       setShowSettleModal(false);
+
+      // 2. Clear the active cart state
       clearTable(activeTableId);
+
+      // 3. Reset table status to unoccupied (if applicable)
+      if (activeTableId !== 'DIRECT') {
+        try {
+          await api.updateTableStatus(activeTableId, false);
+        } catch (e) {
+          console.error('Failed to update table status:', e);
+        }
+      }
+
+      // 4. Show success toast notification
+      setToast(`Order ${res.data?.display_id || ''} settled successfully!`);
+      setTimeout(() => setToast(''), 2500);
+
+      // 5. Navigate back to dashboard/floor plan
       navigate('/');
-      
-      // Trigger print which will yield the thread for 300ms
-      doPrint(currentCart, false, res.data.display_id, preOpenedWindow); 
-      
     } catch (err) {
-      if (preOpenedWindow) preOpenedWindow.close();
-      alert(err.response?.data?.detail || 'Failed to settle');
+      alert(err.response?.data?.detail || 'Failed to settle order');
     }
   };
+
+  const openSettleModal = () => {
+    if (cart.length === 0) return;
+    setPaymentMethod('CASH');
+    setAmountReceived('');
+    setShowSettleModal(true);
+  };
+
+  const handleSettleConfirm = handleSettle;
 
   const applyDiscount = () => {
     const val = parseFloat(discountValue);
@@ -470,7 +617,7 @@ export default function POS() {
     <div className="flex flex-col h-full bg-slate-200 select-none font-sans relative">
       
       {/* Top Petpooja Navigation Bar */}
-      <header className="shrink-0 flex items-center justify-between px-4 py-2 bg-slate-900 text-white z-10 shadow h-14">
+      <header className="shrink-0 flex flex-wrap md:flex-nowrap items-center justify-between px-2 md:px-4 py-2 bg-slate-900 text-white z-10 shadow min-h-[56px] gap-2">
         <div className="font-bold text-lg text-orange-500 whitespace-nowrap tracking-wide uppercase">
           {activeTableId === 'DIRECT' ? `DIRECT (${orderConfig.order_type})` : `TABLE ${activeTableId}`}
         </div>
@@ -483,7 +630,7 @@ export default function POS() {
               type="text" 
               placeholder="Search Item / Short Code (e.g. 101)" 
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => { setSearchQuery(e.target.value); setActiveCategory('All'); }}
               onKeyDown={handleSearchKeyDown}
               className="w-full bg-slate-800 border-none text-white px-10 py-2 rounded shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500 placeholder-slate-500 font-bold"
             />
@@ -511,26 +658,29 @@ export default function POS() {
             <ListOrdered size={14} /> Orders
           </button>
           <button 
-            onClick={() => {
+            onClick={async () => {
+              await Promise.all([fetchProducts(), fetchTodayOrders()]);
               setToast('Local data synced with server');
               setTimeout(() => setToast(''), 2000);
             }} 
-            className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 px-3 py-1 rounded text-xs font-bold transition-colors text-orange-400"
+            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-3 py-1 rounded text-xs font-bold transition-colors text-orange-400"
+            title={isMenuLive ? 'Real-time item sync active' : 'Click to sync manually'}
           >
+            <span className={`w-2 h-2 rounded-full ${isMenuLive ? 'bg-green-400 animate-pulse' : 'bg-slate-500'}`} />
             <RefreshCw size={14} /> Sync
           </button>
         </div>
       </header>
 
       {/* Body Split */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-col md:flex-row flex-1 overflow-hidden relative pb-16 md:pb-0">
         
         {/* Column 1: Category Sidebar */}
-        <div className="w-1/5 bg-slate-50 border-r border-slate-300 flex flex-col h-full overflow-y-auto scrollbar-hide shrink-0">
+        <div className="hidden md:flex w-1/5 bg-slate-50 border-r border-slate-300 flex-col h-full overflow-y-auto scrollbar-hide shrink-0">
           {categories.map(cat => (
             <button
               key={cat}
-              onClick={() => setActiveCategory(cat)}
+              onClick={() => { setActiveCategory(cat); setSearchQuery(''); }}
               className={`w-full text-left py-4 px-4 uppercase text-sm transition-colors border-b border-slate-200 shadow-sm ${
                 activeCategory === cat 
                   ? 'bg-white border-l-4 border-red-600 text-black font-black' 
@@ -544,26 +694,82 @@ export default function POS() {
 
         {/* Column 2: Product Grid */}
         <div className="flex-1 bg-slate-200 h-full overflow-y-auto p-2">
-          <div className="grid grid-cols-4 xl:grid-cols-5 gap-2 content-start pb-20">
+          <div className="md:hidden flex overflow-x-auto gap-2 pb-2 mb-2 scrollbar-hide shrink-0">
+              {categories.map(cat => (
+                <button
+                  key={cat + 'mob'}
+                  onClick={() => setActiveCategory(cat)}
+                  className={`whitespace-nowrap px-4 py-2 min-h-[44px] text-sm font-bold rounded-full ${activeCategory === cat ? 'bg-red-600 text-white' : 'bg-white text-slate-600 border border-slate-300'}`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2 content-start pb-24 md:pb-20">
             {getFilteredProducts().map(product => (
-              <button
+              <div
                 key={product.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleProductClick(product)}
-                className="bg-white border border-slate-300 text-xs font-bold text-center flex flex-col items-center justify-center p-2 h-20 hover:bg-slate-50 active:scale-95 transition-transform shadow-sm rounded-sm"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleProductClick(product);
+                  }
+                }}
+                className={`border text-xs font-bold flex flex-col justify-between p-2 h-24 transition-all shadow-sm rounded-sm cursor-pointer ${
+                  product.is_active
+                    ? 'bg-white border-slate-300 hover:bg-slate-50 active:scale-95'
+                    : 'bg-slate-100 border-red-200 opacity-80'
+                }`}
               >
-                <span className="leading-tight mb-1 text-slate-900 line-clamp-2">{product.name}</span>
-                {product.variants.length === 1 ? (
-                  <span className="text-[10px] text-slate-500">₹{product.variants[0].base_price}</span>
-                ) : (
-                  <span className="text-[10px] text-blue-600 bg-blue-50 px-2 py-0.5 rounded">{product.variants.length} Var</span>
-                )}
-              </button>
+                <div className="flex items-center justify-between w-full gap-1">
+                  {!product.is_active ? (
+                    <span className="text-[9px] font-black text-red-600 bg-red-100 px-1.5 py-0.5 rounded uppercase tracking-tight">
+                      Out
+                    </span>
+                  ) : product.variants.length === 1 ? (
+                    <span className="text-[10px] text-slate-600 font-bold">₹{product.variants[0].base_price}</span>
+                  ) : (
+                    <span className="text-[10px] text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">{product.variants.length} Var</span>
+                  )}
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(product.is_active)}
+                    disabled={togglingProductId === product.id}
+                    onClick={(e) => handleToggleAvailability(e, product)}
+                    title={product.is_active ? 'Item ON — Click to mark Out of Stock' : 'Item OFF — Click to mark In Stock'}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-black border transition-colors shrink-0 disabled:opacity-60 ${
+                      product.is_active
+                        ? 'bg-green-100 border-green-300 text-green-800 hover:bg-green-200'
+                        : 'bg-red-100 border-red-300 text-red-700 hover:bg-red-200'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${product.is_active ? 'bg-green-600' : 'bg-red-500'}`} />
+                    {product.is_active ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                <div className="flex-1 flex items-center justify-center text-center px-0.5">
+                  <span className={`leading-tight line-clamp-2 ${product.is_active ? 'text-slate-900' : 'text-slate-500 line-through'}`}>
+                    {product.name}
+                  </span>
+                </div>
+              </div>
             ))}
           </div>
         </div>
 
         {/* Column 3: Cart Sidebar (Right 30%) */}
-        <div className="w-[30%] min-w-[400px] bg-white border-l border-slate-300 flex flex-col h-full shrink-0 relative z-20">
+          <div className={`${showMobileCart ? 'fixed inset-0 z-50 flex' : 'hidden'} md:flex md:relative w-full md:w-[30%] md:min-w-[400px] bg-white border-l border-slate-300 flex-col h-full shrink-0 z-20`}>
+            {/* Mobile Cart Close Button */}
+            <div className="md:hidden flex justify-between items-center bg-slate-900 text-white p-3">
+               <span className="font-bold">Current Cart</span>
+               <button onClick={() => setShowMobileCart(false)} className="px-4 py-2 bg-slate-700 rounded font-bold text-sm min-h-[44px]">Close / Back to Menu</button>
+            </div>
           
           {toast && (
             <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-6 py-2 rounded shadow-2xl font-bold z-50">
@@ -655,7 +861,11 @@ export default function POS() {
               >
                 <Gift size={14}/> NC
               </button>
-              <button className="flex-1 bg-white border border-slate-300 text-slate-700 py-1.5 rounded text-xs font-bold hover:bg-slate-50 flex items-center justify-center gap-1">
+              <button 
+                onClick={() => { if (cart.length > 0) { setSplitCount(2); setShowSplitModal(true); } }}
+                disabled={cart.length === 0}
+                className="flex-1 bg-white border border-slate-300 text-slate-700 py-1.5 rounded text-xs font-bold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1"
+              >
                 <Scissors size={14}/> Split
               </button>
             </div>
@@ -679,7 +889,7 @@ export default function POS() {
                 <span className="text-[10px] opacity-80">(F8)</span>
               </button>
               <button 
-                onClick={() => setShowSettleModal(true)} 
+                onClick={openSettleModal} 
                 disabled={cart.length === 0} 
                 className="bg-green-600 text-white py-3 rounded font-black text-sm hover:bg-green-700 active:scale-95 shadow disabled:opacity-50 flex flex-col items-center justify-center leading-tight"
               >
@@ -694,7 +904,7 @@ export default function POS() {
       {/* Settle/Tender Modal */}
       {showSettleModal && (
         <div className="fixed inset-0 bg-slate-900/80 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col">
+          <div className="bg-white md:rounded-xl w-full h-full md:max-w-lg md:h-auto shadow-2xl overflow-hidden flex flex-col">
             <div className="bg-slate-100 border-b border-slate-200 px-6 py-4 flex justify-between items-center">
               <h2 className="text-xl font-black text-slate-800">Settle Bill</h2>
               <button onClick={() => setShowSettleModal(false)} className="text-slate-500 hover:text-red-500 font-bold">CLOSE</button>
@@ -753,10 +963,60 @@ export default function POS() {
               )}
 
               <button 
-                onClick={handleSettleConfirm}
+                onClick={handleSettle}
                 className="w-full bg-green-600 hover:bg-green-700 text-white py-4 rounded-lg font-black text-xl shadow-lg transition-transform active:scale-95"
               >
-                Confirm Payment & Print
+                Confirm Settlement
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Split Bill Modal */}
+      {showSplitModal && (
+        <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-white md:rounded-lg w-full max-w-sm shadow-2xl overflow-hidden">
+            <div className="bg-slate-800 text-white px-4 py-3 font-bold flex justify-between items-center">
+              <span className="flex items-center gap-2"><Scissors size={16} /> Split Bill</span>
+              <button onClick={() => setShowSplitModal(false)} className="text-slate-400 hover:text-white font-bold">X</button>
+            </div>
+            <div className="p-5 bg-slate-50 space-y-4">
+              <div className="text-center">
+                <div className="text-xs font-bold text-slate-500 uppercase">Total Bill</div>
+                <div className="text-3xl font-black text-slate-900">₹{total.toFixed(2)}</div>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-500 uppercase block mb-2">Split Equally Between</label>
+                <div className="grid grid-cols-5 gap-2 mb-3">
+                  {[2, 3, 4, 5, 6].map(n => (
+                    <button
+                      key={n}
+                      onClick={() => setSplitCount(n)}
+                      className={`py-2 rounded font-black text-sm border ${splitCount === n ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300'}`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min="2"
+                  max="50"
+                  value={splitCount}
+                  onChange={(e) => setSplitCount(Math.max(2, parseInt(e.target.value) || 2))}
+                  className="w-full border border-slate-300 rounded p-2 text-center font-bold text-lg bg-white"
+                />
+              </div>
+              <div className="bg-green-100 border border-green-300 rounded-lg p-4 text-center">
+                <div className="text-xs font-bold text-green-700 uppercase">Per Person ({splitCount} Ways)</div>
+                <div className="text-3xl font-black text-green-800">₹{(total / Math.max(2, splitCount)).toFixed(2)}</div>
+              </div>
+              <button
+                onClick={() => setShowSplitModal(false)}
+                className="w-full bg-slate-800 hover:bg-slate-700 text-white py-2.5 rounded font-bold text-sm"
+              >
+                Done
               </button>
             </div>
           </div>
@@ -766,7 +1026,7 @@ export default function POS() {
       {/* Discount Modal */}
       {showDiscountModal && (
         <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg w-full max-w-sm shadow-2xl overflow-hidden">
+          <div className="bg-white md:rounded-lg w-full h-full md:max-w-sm md:h-auto shadow-2xl overflow-hidden">
             <div className="bg-slate-800 text-white px-4 py-3 font-bold flex justify-between items-center">
               <span>Apply Discount</span>
               <button onClick={() => setShowDiscountModal(false)} className="text-slate-400 hover:text-white font-bold">X</button>
@@ -816,7 +1076,7 @@ export default function POS() {
       {/* Variant Selection Modal */}
       {selectedProduct && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg w-full max-w-sm shadow-2xl overflow-hidden">
+          <div className="bg-white md:rounded-lg w-full h-full md:max-w-sm md:h-auto shadow-2xl overflow-hidden">
             <div className="bg-slate-900 text-white px-4 py-3 font-bold flex justify-between items-center">
               <span>{selectedProduct.name}</span>
             </div>
@@ -847,7 +1107,7 @@ export default function POS() {
       )}
             {showLiveView && liveMetrics && (
           <div className="fixed inset-0 bg-black/80 z-50 flex justify-end">
-            <div className="w-[500px] bg-slate-900 h-full shadow-2xl flex flex-col text-slate-100">
+            <div className="w-full md:w-[500px] bg-slate-900 h-full shadow-2xl flex flex-col text-slate-100">
               <div className="bg-black/40 p-5 flex justify-between items-center border-b border-slate-800 shrink-0">
                 <h2 className="font-black text-2xl flex items-center gap-2 text-green-400">
                   <Activity size={24} /> REAL-TIME FLOOR
@@ -903,7 +1163,7 @@ export default function POS() {
       {/* Orders Drawer Modal */}
       {showOrdersDrawer && (
         <div className="fixed inset-0 bg-black/60 z-50 flex justify-end">
-          <div className="w-[400px] bg-slate-50 h-full shadow-2xl flex flex-col">
+          <div className="w-full md:w-[400px] bg-slate-50 h-full shadow-2xl flex flex-col">
             <div className="bg-slate-800 text-white p-4 flex justify-between items-center shrink-0">
               <h2 className="font-bold text-lg flex items-center gap-2"><ListOrdered size={20} /> Orders & Held Carts</h2>
               <button onClick={() => setShowOrdersDrawer(false)} className="text-slate-400 hover:text-white font-bold text-sm">CLOSE</button>
@@ -980,12 +1240,25 @@ export default function POS() {
           </div>
         </div>
       )}
+      {/* Floating Bottom Bar for Mobile */}
+        {!showMobileCart && (
+          <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-300 p-2 z-40 shadow-[0_-4px_10px_rgba(0,0,0,0.1)]">
+            <button 
+              onClick={() => setShowMobileCart(true)}
+              className="w-full min-h-[50px] bg-orange-600 text-white rounded-lg shadow-lg font-black flex items-center justify-between px-4 text-sm"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-xl">🛒</span>
+                <span className="bg-white text-orange-600 px-2 py-0.5 rounded-full text-xs">{cart.length} ITEMS</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span>₹{total.toFixed(2)}</span>
+                <span>➔</span>
+              </div>
+            </button>
+          </div>
+        )}
+
     </div>
   );
 }
-
-
-
-
-
-

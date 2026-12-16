@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import useStore from './store/useStore';
 import PINLogin from './components/auth/PINLogin';
@@ -18,7 +18,7 @@ function App() {
 
   return (
     <BrowserRouter>
-      <div className="flex h-screen overflow-hidden">
+      <div className="flex flex-col md:flex-row h-screen overflow-hidden">
         <Sidebar />
         <div className="flex-1 overflow-hidden">
           <Routes>
@@ -49,3 +49,4 @@ function App() {
 }
 
 export default App;
+

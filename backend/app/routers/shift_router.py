@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from uuid import UUID
@@ -9,6 +9,7 @@ from ..database import get_db
 from ..models import Shift, CashLedger, Order, User, ShiftStatusEnum, TransactionTypeEnum, PaymentMethodEnum
 from ..schemas import ShiftOpen, ShiftClose, ZReportResponse
 from ..auth import get_current_user, get_manager_user
+from ..utils.backup_utils import run_backup
 
 router = APIRouter(prefix="/api/shifts", tags=["shifts"])
 
@@ -42,7 +43,7 @@ def open_shift(shift_data: ShiftOpen, db: Session = Depends(get_db), current_use
     return {"detail": "Shift opened successfully", "shift_id": new_shift.id}
 
 @router.post("/close/{shift_id}", response_model=ZReportResponse)
-def close_shift(shift_id: UUID, close_data: ShiftClose, db: Session = Depends(get_db), current_user: User = Depends(get_manager_user)):
+def close_shift(shift_id: UUID, close_data: ShiftClose, background_tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: User = Depends(get_manager_user)):
     shift = db.query(Shift).filter(Shift.id == shift_id, Shift.status == ShiftStatusEnum.OPEN).first()
     if not shift:
         raise HTTPException(status_code=404, detail="Active shift not found")
@@ -95,6 +96,10 @@ def close_shift(shift_id: UUID, close_data: ShiftClose, db: Session = Depends(ge
     # Lock orders
     db.query(Order).filter(Order.shift_id == shift_id).update({"is_locked": True})
     db.commit()
+    
+    # Trigger automatic database backup on shift close
+    print(f"[SHIFT CLOSE] Shift {shift_id} closed. Triggering automatic backup...")
+    background_tasks.add_task(run_backup)
     
     return ZReportResponse(
         shift_id=shift_id,

@@ -1,20 +1,45 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api';
-import { Plus, Settings2, Trash2, Edit2, Users, FileText } from 'lucide-react';
+import useStore from '../store/useStore';
+import useMenuRealtime from '../hooks/useMenuRealtime';
+import { Plus, Settings2, Trash2, Edit2, Users, FileText, LayoutGrid, Printer, RefreshCw } from 'lucide-react';
 
 export default function Settings() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [activeCategory, setActiveCategory] = useState('');
+  const [togglingProductId, setTogglingProductId] = useState(null);
+  const [menuToast, setMenuToast] = useState('');
   
-  const [settingsTab, setSettingsTab] = useState('MENU'); // MENU or STAFF
+  const [settingsTab, setSettingsTab] = useState('MENU'); // MENU, STAFF, or TABLES
   
   const [staff, setStaff] = useState([]);
   const [showStaffModal, setShowStaffModal] = useState(false);
   const [editingStaffId, setEditingStaffId] = useState(null);
   const [staffForm, setStaffForm] = useState({ name: '', role: 'CASHIER', pin_code: '', is_active: true });
+  const { auth } = useStore();
+  const currentUserId = auth.user_id || auth.user?.id;
 
-  
+  // Floor Plan / Table Management State
+  const [tableCountInput, setTableCountInput] = useState(8);
+  const [tableList, setTableList] = useState([]);
+  const [tableLoading, setTableLoading] = useState(false);
+  const [showAddSingleTableModal, setShowAddSingleTableModal] = useState(false);
+  const [singleTableName, setSingleTableName] = useState('');
+
+  // Printer Setup State
+  const [printers, setPrinters] = useState([]);
+  const [printerConfig, setPrinterConfig] = useState({
+    printer_name: '',
+    mode: 'AUTO',
+    print_engine: 'GDI',
+    auto_cut: true,
+    force_gdi_cut: false,
+    open_drawer: false,
+    resolved_printer: null
+  });
+  const [printerSaving, setPrinterSaving] = useState(false);
+
   const [editingProduct, setEditingProduct] = useState(null);
   const [editFormData, setEditFormData] = useState({});
 
@@ -37,13 +62,184 @@ export default function Settings() {
   useEffect(() => {
     fetchProducts();
     fetchStaff();
+    fetchTableList();
+    fetchPrinterInfo();
   }, []);
+
+  const fetchPrinterInfo = async () => {
+    try {
+      const res = await api.getPrinters();
+      setPrinters(res.data?.printers || []);
+      if (res.data?.config) {
+        setPrinterConfig(res.data.config);
+      }
+    } catch (err) {
+      console.error('Failed to fetch printers:', err);
+    }
+  };
+
+  const handleSavePrinterConfig = async () => {
+    setPrinterSaving(true);
+    try {
+      const res = await api.savePrinterConfig({
+        printer_name: printerConfig.printer_name,
+        mode: printerConfig.mode,
+        print_engine: printerConfig.print_engine || 'GDI',
+        auto_cut: printerConfig.auto_cut,
+        force_gdi_cut: Boolean(printerConfig.force_gdi_cut),
+        open_drawer: printerConfig.open_drawer
+      });
+      if (res.data?.config) setPrinterConfig(res.data.config);
+      await fetchPrinterInfo();
+      alert('Printer settings saved!');
+    } catch (err) {
+      alert(err.response?.data?.detail || 'Failed to save printer settings');
+    } finally {
+      setPrinterSaving(false);
+    }
+  };
+
+  const handleTestPrint = async () => {
+    try {
+      const target = printerConfig.printer_name || printerConfig.resolved_printer;
+      const res = await api.testPrint(target, printerConfig.print_engine || 'GDI');
+      await fetchPrinterInfo();
+      const warnText = res.data?.warning ? `\n\nWARNING: ${res.data.warning}` : '';
+      alert(`Test slip sent to "${res.data?.printer}" using ${res.data?.engine} engine!${warnText}`);
+    } catch (err) {
+      alert(err.response?.data?.detail || 'Test print failed');
+    }
+  };
+
+  const handleClearQueue = async () => {
+    try {
+      const target = printerConfig.printer_name || printerConfig.resolved_printer;
+      const res = await api.clearPrintQueue(target);
+      await fetchPrinterInfo();
+      alert(`Cleared print queue for "${res.data?.printer}"!`);
+    } catch (err) {
+      alert(err.response?.data?.detail || 'Failed to clear print queue');
+    }
+  };
+
+  const fetchTableList = async () => {
+    try {
+      const res = await api.getTables();
+      if (res.data && Array.isArray(res.data)) {
+        setTableList(res.data);
+        if (res.data.length > 0) {
+          setTableCountInput(res.data.length);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to fetch tables:', err);
+    }
+  };
+
+  const handleGenerateTables = async (e) => {
+    if (e) e.preventDefault();
+    const count = parseInt(tableCountInput);
+    if (isNaN(count) || count < 1 || count > 100) {
+      alert("Please enter a valid table count between 1 and 100.");
+      return;
+    }
+    if (!window.confirm("This will reset your empty tables to the new count. Proceed?")) {
+      return;
+    }
+    setTableLoading(true);
+    try {
+      // Preserve tables that currently have active, unsaved carts in POS
+      const { tables: storeTables } = useStore.getState();
+      const activeNumbers = [];
+      Object.keys(storeTables || {}).forEach(k => {
+        if (k !== 'DIRECT' && storeTables[k]?.cart?.length > 0) {
+          const num = parseInt(k);
+          if (!isNaN(num)) activeNumbers.push(num);
+        }
+      });
+
+      const res = await api.generateTables({ count, occupied_numbers: activeNumbers });
+      if (res.data && Array.isArray(res.data)) {
+        setTableList(res.data);
+        const { syncTables } = useStore.getState();
+        if (syncTables) syncTables(res.data);
+      }
+      alert(`Successfully generated ${count} tables!`);
+    } catch (err) {
+      alert(err.response?.data?.detail || "Failed to generate tables");
+    } finally {
+      setTableLoading(false);
+    }
+  };
+
+  const handleToggleOccupied = async (table) => {
+    try {
+      await api.updateTableStatus(table.id, !table.is_occupied);
+      await fetchTableList();
+      const { syncTables } = useStore.getState();
+      if (syncTables) {
+        syncTables(tableList.map(t => t.id === table.id ? { ...t, is_occupied: !t.is_occupied } : t));
+      }
+    } catch (err) {
+      alert(err.response?.data?.detail || "Failed to update table status");
+    }
+  };
+
+  const handleDeleteTableItem = async (table) => {
+    if (table.is_occupied) {
+      alert("Cannot delete an occupied table with active orders.");
+      return;
+    }
+    if (!window.confirm(`Are you sure you want to delete ${table.name}?`)) return;
+    try {
+      await api.deleteTable(table.id);
+      await fetchTableList();
+      const { deleteTable: storeDel } = useStore.getState();
+      if (storeDel) storeDel(table.table_number?.toString() || table.name);
+    } catch (err) {
+      alert(err.response?.data?.detail || "Failed to delete table");
+    }
+  };
+
+  const handleCreateSingleTable = async (e) => {
+    e.preventDefault();
+    if (!singleTableName.trim()) return;
+    try {
+      await api.createTable(singleTableName.trim());
+      setShowAddSingleTableModal(false);
+      setSingleTableName('');
+      await fetchTableList();
+    } catch (err) {
+      alert(err.response?.data?.detail || "Failed to create table");
+    }
+  };
   
   const fetchStaff = async () => {
     try {
       const res = await api.get('/api/users');
       setStaff(res.data);
     } catch(e) {}
+  };
+
+  
+  const handleDeleteProduct = async (id, name) => {
+    if (!window.confirm(`Are you sure you want to delete "${name}"? This cannot be undone.`)) return;
+    try {
+      await api.deleteItem(id);
+      setProducts(products.filter(p => p.id !== id));
+    } catch (err) {
+      alert(err.response?.data?.detail || 'Failed to delete product');
+    }
+  };
+
+  const handleDeleteStaff = async (id, name) => {
+    if (!window.confirm(`Are you sure you want to delete "${name}"? This cannot be undone.`)) return;
+    try {
+      await api.deleteStaff(id);
+      setStaff(staff.filter(s => s.id !== id));
+    } catch (err) {
+      alert(err.response?.data?.detail || 'Failed to delete staff');
+    }
   };
 
   const handleStaffSubmit = async (e) => {
@@ -81,6 +277,32 @@ export default function Settings() {
       if (allCats.length > 0 && !activeCategory) setActiveCategory(allCats[0]);
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const { isLive: isMenuLive } = useMenuRealtime({
+    onAvailabilityChange: ({ product_id, is_active }) => {
+      setProducts(prev => prev.map(p => (p.id === product_id ? { ...p, is_active } : p)));
+    },
+    onMenuUpdated: () => {
+      fetchProducts();
+    }
+  });
+
+  const handleToggleProductAvailability = async (product) => {
+    const nextActive = !product.is_active;
+    setTogglingProductId(product.id);
+    setProducts(prev => prev.map(p => (p.id === product.id ? { ...p, is_active: nextActive } : p)));
+    try {
+      const res = await api.toggleProductAvailability(product.id, nextActive);
+      setProducts(prev => prev.map(p => (p.id === product.id ? res.data : p)));
+      setMenuToast(`${product.name} marked ${nextActive ? 'IN STOCK (ON)' : 'OUT OF STOCK (OFF)'}`);
+      setTimeout(() => setMenuToast(''), 2500);
+    } catch (err) {
+      setProducts(prev => prev.map(p => (p.id === product.id ? { ...p, is_active: product.is_active } : p)));
+      alert(err.response?.data?.detail || 'Failed to update item availability');
+    } finally {
+      setTogglingProductId(null);
     }
   };
 
@@ -176,7 +398,7 @@ export default function Settings() {
   };
 
   const handleDeleteCategory = async (catName) => {
-    if (!window.confirm(`Are you sure you want to delete "${catName}" AND all its products? This cannot be undone.`)) return;
+    if (!window.confirm(`Are you sure you want to delete the "${catName}" category?`)) return;
     try {
       await api.delete(`/api/menu/categories/${encodeURIComponent(catName)}`);
       setLocalEmptyCategories(localEmptyCategories.filter(c => c !== catName));
@@ -204,6 +426,12 @@ export default function Settings() {
             <button onClick={() => setSettingsTab('STAFF')} className={`px-6 py-2 rounded-md font-bold text-sm transition-colors ${settingsTab === 'STAFF' ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-700'}`}>
               <Users size={16} className="inline mr-2" /> Staff Management
             </button>
+            <button onClick={() => setSettingsTab('TABLES')} className={`px-6 py-2 rounded-md font-bold text-sm transition-colors ${settingsTab === 'TABLES' ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-700'}`}>
+              <LayoutGrid size={16} className="inline mr-2" /> Table Management
+            </button>
+            <button onClick={() => { setSettingsTab('PRINTER'); fetchPrinterInfo(); }} className={`px-6 py-2 rounded-md font-bold text-sm transition-colors ${settingsTab === 'PRINTER' ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-700'}`}>
+              <Printer size={16} className="inline mr-2" /> Printer Setup
+            </button>
           </div>
         </div>
 
@@ -225,9 +453,25 @@ export default function Settings() {
             </button>
           </div>
         )}
+
+        {settingsTab === 'TABLES' && (
+          <div className="flex gap-3">
+            <button onClick={() => setShowAddSingleTableModal(true)} className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded shadow-sm">
+              <Plus size={18} /> Add Single Table
+            </button>
+          </div>
+        )}
+
+        {settingsTab === 'PRINTER' && (
+          <div className="flex gap-3">
+            <button onClick={fetchPrinterInfo} className="flex items-center gap-2 bg-slate-800 hover:bg-slate-900 text-white font-bold py-2 px-4 rounded shadow-sm">
+              <RefreshCw size={16} /> Refresh Printers
+            </button>
+          </div>
+        )}
       </div>
 
-      {settingsTab === 'MENU' ? (<>
+      {settingsTab === 'MENU' && (<>
         <div className="flex flex-1 overflow-hidden">
         
         {/* Left Category Sidebar */}
@@ -253,6 +497,17 @@ export default function Settings() {
           <div className="bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
             <div className="px-6 py-4 bg-slate-800 text-white font-bold flex justify-between items-center">
               <span>{activeCategory} Products</span>
+              <div className="flex items-center gap-3">
+                {menuToast && (
+                  <span className="text-xs font-bold bg-orange-500 text-white px-3 py-1 rounded-full">
+                    {menuToast}
+                  </span>
+                )}
+                <span className={`text-xs font-bold px-2.5 py-1 rounded-full flex items-center gap-1.5 ${isMenuLive ? 'bg-green-500/20 text-green-300' : 'bg-slate-700 text-slate-300'}`}>
+                  <span className={`w-2 h-2 rounded-full ${isMenuLive ? 'bg-green-400 animate-pulse' : 'bg-slate-400'}`} />
+                  {isMenuLive ? 'Realtime Sync ON' : 'Syncing...'}
+                </span>
+              </div>
             </div>
             
             <table className="w-full text-left text-sm text-slate-600">
@@ -260,15 +515,15 @@ export default function Settings() {
                 <tr>
                   <th className="px-6 py-4 font-bold">PRODUCT NAME</th>
                   <th className="px-6 py-4 font-bold">VARIANTS & SIZES</th>
-                  <th className="px-6 py-4 font-bold text-right">STATUS</th>
+                  <th className="px-6 py-4 font-bold text-right">AVAILABILITY (ON/OFF)</th>
                   <th className="px-6 py-4 font-bold text-right">ACTION</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {products.filter(p => p.category === activeCategory).map(product => (
-                  <tr key={product.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-6 py-4 font-bold text-slate-800 text-base">{product.name}</td>
-                    <td className="px-6 py-4">
+                  <tr key={product.id} className={`hover:bg-slate-50 transition-colors ${!product.is_active ? 'bg-slate-50/70' : ''}`}>
+                    <td className={`px-6 py-4 font-bold text-base ${product.is_active ? 'text-slate-800' : 'text-slate-400 line-through'}`}>{product.name}</td>
+                    <td className={`px-6 py-4 ${!product.is_active ? 'opacity-60' : ''}`}>
                       {product.variants.map(v => (
                         <div key={v.id} className="mb-1 text-slate-600 font-semibold">
                           {v.variant_name} - <span className="text-green-600 font-bold">₹{parseFloat(v.base_price).toFixed(2)}</span>
@@ -276,15 +531,35 @@ export default function Settings() {
                       ))}
                     </td>
                     <td className="px-6 py-4 text-right">
-                      {product.is_active ? (
-                        <span className="bg-green-100 text-green-700 font-bold px-3 py-1 rounded-full text-xs">IN STOCK</span>
-                      ) : (
-                        <span className="bg-red-100 text-red-700 font-bold px-3 py-1 rounded-full text-xs">OUT OF STOCK</span>
-                      )}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(product.is_active)}
+                        disabled={togglingProductId === product.id}
+                        onClick={() => handleToggleProductAvailability(product)}
+                        className={`inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border font-bold text-xs transition-all cursor-pointer disabled:opacity-60 ${
+                          product.is_active
+                            ? 'bg-green-50 border-green-300 text-green-700 hover:bg-green-100'
+                            : 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
+                        }`}
+                        title={product.is_active ? 'Click to turn OFF (Out of Stock)' : 'Click to turn ON (In Stock)'}
+                      >
+                        <span className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${product.is_active ? 'bg-green-500' : 'bg-slate-300'}`}>
+                          <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${product.is_active ? 'translate-x-4' : 'translate-x-0.5'}`} />
+                        </span>
+                        <span>{product.is_active ? 'ON · IN STOCK' : 'OFF · OUT'}</span>
+                      </button>
                     </td>
-                    <td className="px-6 py-4 text-right">
-                      <button 
-                        onClick={() => handleEditClick(product)}
+                    <td className="px-6 py-4 text-right flex justify-end gap-3 items-center">
+                        <button 
+                          onClick={() => handleDeleteProduct(product.id, product.name)} 
+                          className="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded transition-colors"
+                          title="Delete Product"
+                        >
+                          <Trash2 size={18} />
+                        </button>
+                        <button
+                          onClick={() => handleEditClick(product)}
                         className="text-blue-600 font-bold hover:text-blue-800 border border-blue-200 hover:border-blue-300 bg-blue-50 px-4 py-1.5 rounded transition-all"
                       >
                         Edit
@@ -306,7 +581,7 @@ export default function Settings() {
       {/* Category Manager Modal */}
       {showCategoryModal && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex justify-center items-center">
-          <div className="bg-white rounded-xl shadow-2xl w-[500px] flex flex-col overflow-hidden animate-fade-in-up">
+          <div className="bg-white md:rounded-xl shadow-2xl w-full h-full md:w-[500px] md:h-auto flex flex-col overflow-hidden animate-fade-in-up">
             <div className="bg-slate-800 text-white px-6 py-4 flex justify-between items-center">
               <h2 className="font-bold text-lg flex items-center gap-2"><Settings2 size={20} /> Manage Categories</h2>
               <button onClick={() => setShowCategoryModal(false)} className="text-slate-400 hover:text-white font-bold text-sm">CLOSE</button>
@@ -370,7 +645,7 @@ export default function Settings() {
       {/* Edit Product Modal */}
       {editingProduct && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex justify-center items-center">
-          <div className="bg-white rounded-xl shadow-2xl w-[500px] flex flex-col overflow-hidden animate-fade-in-up">
+          <div className="bg-white md:rounded-xl shadow-2xl w-full h-full md:w-[500px] md:h-auto flex flex-col overflow-hidden animate-fade-in-up">
             <div className="bg-slate-800 text-white px-6 py-4 flex justify-between items-center">
               <h2 className="font-bold text-lg">Edit Product</h2>
               <button onClick={() => setEditingProduct(null)} className="text-slate-400 hover:text-white font-bold text-sm">CLOSE</button>
@@ -443,7 +718,7 @@ export default function Settings() {
       {/* Add Modal */}
       {showAddModal && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex justify-center items-center">
-          <div className="bg-white rounded-xl shadow-2xl w-[500px] flex flex-col overflow-hidden animate-fade-in-up">
+          <div className="bg-white md:rounded-xl shadow-2xl w-full h-full md:w-[500px] md:h-auto flex flex-col overflow-hidden animate-fade-in-up">
             <div className="bg-blue-600 text-white px-6 py-4 flex justify-between items-center">
               <h2 className="font-bold text-lg flex items-center gap-2"><Plus size={20} /> Add New Product</h2>
               <button onClick={() => setShowAddModal(false)} className="text-blue-200 hover:text-white font-bold text-sm">CLOSE</button>
@@ -516,8 +791,10 @@ export default function Settings() {
           </div>
         </div>
       )}
-      </> // close the conditional branch for MENU
-      ) : (
+      </>
+      )}
+
+      {settingsTab === 'STAFF' && (
         <div className="flex-1 overflow-y-auto p-8">
           <div className="bg-white rounded shadow-sm border border-slate-200">
             <table className="w-full text-left text-sm text-slate-600">
@@ -539,8 +816,17 @@ export default function Settings() {
                         {s.is_active ? 'ACTIVE' : 'SUSPENDED'}
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-right">
-                      <button onClick={() => { setEditingStaffId(s.id); setStaffForm({ name: s.name, role: s.role, pin_code: '', is_active: s.is_active }); setShowStaffModal(true); }} className="text-blue-600 hover:text-blue-800 font-bold text-xs uppercase tracking-wider">
+                    <td className="px-6 py-4 text-right flex justify-end gap-4 items-center">
+                        {s.id !== currentUserId && (
+                          <button 
+                            onClick={() => handleDeleteStaff(s.id, s.name)} 
+                            className="text-red-500 hover:text-red-700"
+                            title="Delete Staff"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                        <button onClick={() => { setEditingStaffId(s.id); setStaffForm({ name: s.name, role: s.role, pin_code: '', is_active: s.is_active }); setShowStaffModal(true); }} className="text-blue-600 hover:text-blue-800 font-bold text-xs uppercase tracking-wider">
                         <Edit2 size={16} />
                       </button>
                     </td>
@@ -548,6 +834,279 @@ export default function Settings() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Table Management Tab */}
+      {settingsTab === 'TABLES' && (
+        <div className="flex-1 overflow-y-auto p-6 md:p-8 max-w-6xl mx-auto w-full space-y-6">
+          {/* Floor Plan Setup Card */}
+          <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+            <div className="flex items-center gap-3 mb-2">
+              <div className="p-2.5 bg-blue-50 text-blue-600 rounded-lg">
+                <LayoutGrid size={24} />
+              </div>
+              <div>
+                <h2 className="text-xl font-black text-slate-800">Floor Plan Setup</h2>
+                <p className="text-slate-500 text-sm font-medium">Configure and regenerate the physical dining tables in your cafe</p>
+              </div>
+            </div>
+
+            <div className="mt-6 p-4 bg-slate-50 border border-slate-200 rounded-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Total Tables Count
+                </label>
+                <div className="flex items-center gap-3">
+                  <input 
+                    type="number"
+                    min="1"
+                    max="100"
+                    value={tableCountInput}
+                    onChange={(e) => setTableCountInput(e.target.value)}
+                    className="w-32 border border-slate-300 rounded-lg p-2.5 font-black text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                  />
+                  <button 
+                    onClick={handleGenerateTables}
+                    disabled={tableLoading}
+                    className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-bold py-2.5 px-6 rounded-lg shadow-sm transition-all flex items-center gap-2"
+                  >
+                    {tableLoading ? 'Generating...' : 'Generate Tables'}
+                  </button>
+                </div>
+              </div>
+              <div className="text-xs text-slate-500 font-semibold md:max-w-xs">
+                ⚠️ Empty tables will be regenerated sequentially (Table 1, Table 2, etc.). Any tables with active, unsettled orders are safely preserved.
+              </div>
+            </div>
+          </div>
+
+          {/* Current Tables Floor Plan List */}
+          <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+            <div className="flex justify-between items-center mb-4">
+              <div>
+                <h3 className="text-lg font-black text-slate-800">Active Floor Plan ({tableList.length} Tables)</h3>
+                <p className="text-slate-500 text-xs font-semibold">Live table layout as seen on the main dashboard</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+              {tableList.map((t) => (
+                <div 
+                  key={t.id} 
+                  className={`border rounded-lg p-3 flex flex-col justify-between h-24 relative transition-shadow hover:shadow-md ${
+                    t.is_occupied ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex justify-between items-start">
+                    <span className="font-black text-slate-800 text-base">{t.name}</span>
+                    {!t.is_occupied ? (
+                      <button 
+                        onClick={() => handleDeleteTableItem(t)}
+                        className="text-slate-400 hover:text-red-600 p-1 rounded transition-colors"
+                        title="Delete Table"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    ) : (
+                      <button 
+                        onClick={() => handleToggleOccupied(t)}
+                        className="text-[10px] bg-amber-200 hover:bg-amber-300 text-amber-800 font-bold px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                        title="Click to mark table Available"
+                      >
+                        BUSY (Free)
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-full ${t.is_occupied ? 'bg-amber-500' : 'bg-green-500'}`}></span>
+                    <span className="text-[11px] font-bold text-slate-500 uppercase">
+                      {t.is_occupied ? 'Occupied' : 'Available'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {tableList.length === 0 && (
+              <div className="py-12 text-center text-slate-400 font-bold">
+                No tables generated yet. Use the generator above to set up your floor plan.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Printer Setup Tab */}
+      {settingsTab === 'PRINTER' && (() => {
+        const activePrinterName = printerConfig.printer_name || printerConfig.resolved_printer;
+        const activePrinterObj = printers.find(p => p.name === activePrinterName);
+        return (
+        <div className="flex-1 overflow-y-auto p-6 md:p-8 max-w-4xl mx-auto w-full space-y-6">
+          <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-6">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-blue-50 text-blue-600 rounded-lg">
+                <Printer size={24} />
+              </div>
+              <div>
+                <h2 className="text-xl font-black text-slate-800">Thermal Receipt Printer Setup</h2>
+                <p className="text-slate-500 text-sm font-medium">Print KOTs and Bills directly to your TVSE RP3200 Lite without saving PDF files</p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-lg border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold uppercase text-slate-500">Active Auto-Detected Printer</div>
+                <div className="text-base font-black text-slate-800">
+                  {activePrinterName ? activePrinterName : 'No physical thermal printer detected (using Browser fallback)'}
+                </div>
+                {activePrinterObj && (
+                  <div className="text-xs font-bold text-slate-500 mt-1">
+                    Port: <span className="text-slate-800">{activePrinterObj.port || 'Unknown'}</span> • Queued Jobs: <span className={activePrinterObj.jobs > 0 ? 'text-red-600' : 'text-slate-800'}>{activePrinterObj.jobs}</span> {activePrinterObj.is_offline ? '• OFFLINE' : ''}
+                  </div>
+                )}
+              </div>
+              <span className={`px-3 py-1 rounded-full text-xs font-black self-start sm:self-center ${
+                printerConfig.mode !== 'BROWSER' && printerConfig.resolved_printer
+                  ? 'bg-green-100 text-green-700'
+                  : 'bg-amber-100 text-amber-800'
+              }`}>
+                {printerConfig.mode !== 'BROWSER' && printerConfig.resolved_printer ? 'DIRECT PRINT READY' : 'BROWSER DIALOG MODE'}
+              </span>
+            </div>
+
+            {activePrinterObj?.port_warning && (
+              <div className="p-4 bg-red-50 border border-red-300 rounded-lg text-sm text-red-800 font-bold">
+                ⚠️ {activePrinterObj.port_warning}
+              </div>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Select Windows Printer</label>
+                <select
+                  value={printerConfig.printer_name || ''}
+                  onChange={(e) => setPrinterConfig({ ...printerConfig, printer_name: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg p-3 font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">Auto-Detect Thermal Printer (Recommended)</option>
+                  {printers.map(p => (
+                    <option key={p.name} value={p.name}>
+                      {p.name} ({p.port || 'no port'}) {p.is_recommended ? '— [Thermal Recommended]' : p.is_virtual ? '— [Virtual / PDF]' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Printing Mode</label>
+                  <select
+                    value={printerConfig.mode || 'AUTO'}
+                    onChange={(e) => setPrinterConfig({ ...printerConfig, mode: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg p-3 font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="AUTO">Auto (Direct Thermal if connected, otherwise Browser)</option>
+                    <option value="DIRECT">Direct Thermal Only (Always print straight to printer)</option>
+                    <option value="BROWSER">Browser Print Dialog Only</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Driver Engine (Try Switching if Blank/No Print)</label>
+                  <select
+                    value={printerConfig.print_engine || 'GDI'}
+                    onChange={(e) => setPrinterConfig({ ...printerConfig, print_engine: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg p-3 font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="GDI">Windows Driver (GDI) — Recommended for TVSE RP3200 Lite</option>
+                    <option value="RAW">Raw ESC/POS Pass-Through</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row flex-wrap gap-4 pt-2">
+                <label className="flex items-center gap-2 font-bold text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(printerConfig.auto_cut)}
+                    onChange={(e) => setPrinterConfig({ ...printerConfig, auto_cut: e.target.checked })}
+                    className="w-4 h-4"
+                  />
+                  Auto-Cut Paper After Print
+                </label>
+                <label className="flex items-center gap-2 font-bold text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(printerConfig.force_gdi_cut)}
+                    onChange={(e) => setPrinterConfig({ ...printerConfig, force_gdi_cut: e.target.checked })}
+                    className="w-4 h-4"
+                  />
+                  Force Hardware Cut Between Slips (GDI)
+                </label>
+                <label className="flex items-center gap-2 font-bold text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(printerConfig.open_drawer)}
+                    onChange={(e) => setPrinterConfig({ ...printerConfig, open_drawer: e.target.checked })}
+                    className="w-4 h-4"
+                  />
+                  Kick Cash Drawer on Cash Bill
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-3 pt-2 border-t border-slate-200">
+              <button
+                onClick={handleSavePrinterConfig}
+                disabled={printerSaving}
+                className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-bold py-2.5 px-6 rounded-lg shadow-sm"
+              >
+                {printerSaving ? 'Saving...' : 'Save Printer Settings'}
+              </button>
+              <button
+                onClick={handleTestPrint}
+                className="bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 px-6 rounded-lg shadow-sm flex items-center gap-2"
+              >
+                <Printer size={18} /> Test Print
+              </button>
+              <button
+                onClick={handleClearQueue}
+                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2.5 px-5 rounded-lg shadow-sm"
+              >
+                Clear Print Queue
+              </button>
+            </div>
+
+            <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 font-semibold leading-relaxed">
+              Tip: If Test Print says sent but nothing comes out of the printer: (1) Keep <strong>Windows Driver (GDI)</strong> selected and click Save, or (2) Check the <strong>Port</strong> above—if it says <code>LPT1:</code> instead of <code>USB001</code>/<code>USB002</code>, open Windows <em>Printers &amp; Scanners → TVSE RP3200 Lite → Printer Properties → Ports</em> and tick the <code>USB</code> virtual printer port.
+            </div>
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* Add Single Table Modal */}
+      {showAddSingleTableModal && (
+        <div className="fixed inset-0 bg-black/60 flex justify-center items-center z-[100]">
+          <div className="bg-white rounded-xl p-6 shadow-xl w-80">
+            <h2 className="text-xl font-bold mb-4">Add Single Table</h2>
+            <form onSubmit={handleCreateSingleTable}>
+              <input 
+                type="text" 
+                value={singleTableName}
+                onChange={(e) => setSingleTableName(e.target.value)}
+                placeholder="e.g. Table 9 or Patio 1" 
+                className="w-full border border-slate-300 p-2.5 rounded-lg mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold"
+                autoFocus
+                required
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowAddSingleTableModal(false)} className="px-4 py-2 bg-slate-200 rounded-lg font-bold">Cancel</button>
+                <button type="submit" className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold">Add Table</button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -589,3 +1148,4 @@ export default function Settings() {
     </div>
   );
 }
+

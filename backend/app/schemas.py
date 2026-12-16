@@ -77,3 +77,21 @@ class OrderCreate(BaseModel):
     discount_amount: Decimal = Decimal('0.0')
     is_nc: bool = False
     items: List[OrderItemCreate]
+
+# --- Table Schemas ---
+class TableGenerateRequest(BaseModel):
+    count: int
+    occupied_numbers: Optional[List[int]] = None
+
+class TableCreate(BaseModel):
+    name: str
+
+class TableResponse(BaseModel):
+    id: uuid.UUID
+    table_number: int
+    name: str
+    is_active: bool = True
+    is_occupied: bool = False
+
+    class Config:
+        from_attributes = True

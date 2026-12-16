@@ -1,6 +1,8 @@
 node_modules/
 dist/
+dev-dist/
 build/
+Output/
 .env
 __pycache__/
 *.pyc
@@ -11,4 +13,15 @@ env/
 .idea/
 .vscode/
 pgdata/
+backups/
+ui-screenshots/
+Printer_Driver/
+cloudflared.exe
+printer_config.json
 *.sqlite3
+*.db
+*.db-*
+*.log
+fix_*.js
+inject*.js
+Lassi_Town_POS.ico

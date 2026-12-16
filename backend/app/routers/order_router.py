@@ -55,7 +55,7 @@ def create_order(order_data: OrderCreate, background_tasks: BackgroundTasks, db:
         
     from datetime import date
     today = date.today()
-    today_count = db.query(func.count(Order.id)).filter(func.date(Order.created_at) == today).scalar()
+    today_count = db.query(func.count(Order.id)).filter(func.date(Order.created_at) == str(today)).scalar()
     
     date_str = today.strftime("%Y%m%d")
     display_id = f"ORD-{date_str}-{today_count + 1:03d}"
@@ -77,7 +77,7 @@ def create_order(order_data: OrderCreate, background_tasks: BackgroundTasks, db:
         net_total=net_total - order_data.discount_amount if not order_data.is_nc else Decimal('0.0'),
         discount_amount=order_data.discount_amount,
         is_nc=order_data.is_nc,
-        is_locked=False
+        is_locked=True
     )
     
     db.add(new_order)
@@ -87,12 +87,12 @@ def create_order(order_data: OrderCreate, background_tasks: BackgroundTasks, db:
         oi.order_id = new_order.id
         db.add(oi)
         
-    if final_payment_method == 'CASH':
+    if final_payment_method == 'CASH' and new_order.net_total > 0:
         ledger_entry = CashLedger(
             shift_id=None,
             user_id=current_user.id,
             transaction_type=TransactionTypeEnum.SALE,
-            amount=net_total,
+            amount=new_order.net_total,
             category="ORDER_SALE",
             notes=f"Order {display_id}"
         )
@@ -166,3 +166,9 @@ def get_daily_sales(start_date: str = None, end_date: str = None, db: Session = 
         "third_party_total": float(third_party_total),
         "transactions": transactions
     }
+
+
+@router.delete("/tables/{table_id}")
+def delete_table(table_id: str, current_user: User = Depends(get_current_user)):
+    # Tables are tracked in the frontend, this just acts as an ack for the API.
+    return {"detail": "Table deleted"}
