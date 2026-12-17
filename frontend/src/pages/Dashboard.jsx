@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useStore from '../store/useStore';
-import { LogOut, DollarSign , Trash2 } from 'lucide-react';
+import { LogOut, DollarSign, Trash2, StickyNote } from 'lucide-react';
 import api from '../api';
+import { formatDateTimeAMPM } from '../utils/dateTime';
+import NotepadModal from '../components/common/NotepadModal';
 
 export default function Dashboard() {
   const { tables, setActiveTable, setOrderConfig, clearAuth, addTable, syncTables, deleteTable: deleteTableStore } = useStore();
@@ -14,6 +16,46 @@ export default function Dashboard() {
   
   const [showLedgerModal, setShowLedgerModal] = useState(false);
   const [ledgerForm, setLedgerForm] = useState({ amount: '', transaction_type: 'PAYOUT', notes: '' });
+  const [ledgerSummary, setLedgerSummary] = useState({
+    total_float: 0,
+    total_payout: 0,
+    total_cash_sales: 0,
+    net_petty_cash: 0,
+    expected_drawer_cash: 0,
+    entries: []
+  });
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [ledgerMsg, setLedgerMsg] = useState('');
+  const [showNotesModal, setShowNotesModal] = useState(false);
+  const [openNotesCount, setOpenNotesCount] = useState(0);
+
+  const fetchOpenNotesCount = async () => {
+    try {
+      const res = await api.getNotes();
+      if (Array.isArray(res.data)) {
+        setOpenNotesCount(res.data.filter((n) => !n.is_done).length);
+      }
+    } catch {}
+  };
+
+  const fetchTodayLedger = async () => {
+    setLedgerLoading(true);
+    try {
+      const todayStr = new Date().toLocaleDateString('en-CA');
+      const res = await api.getLedgerEntries(todayStr, todayStr);
+      if (res.data) setLedgerSummary(res.data);
+    } catch (err) {
+      console.error('Failed to fetch petty cash ledger:', err);
+    } finally {
+      setLedgerLoading(false);
+    }
+  };
+
+  const openLedgerModal = () => {
+    setLedgerMsg('');
+    setShowLedgerModal(true);
+    fetchTodayLedger();
+  };
 
   const fetchDbTables = async () => {
     try {
@@ -31,14 +73,15 @@ export default function Dashboard() {
     e.preventDefault();
     if (!ledgerForm.amount) return;
     try {
-      await api.post('/api/ledger', {
+      await api.addLedgerEntry({
         amount: parseFloat(ledgerForm.amount),
         transaction_type: ledgerForm.transaction_type,
         notes: ledgerForm.notes
       });
-      alert('Ledger entry saved!');
-      setShowLedgerModal(false);
       setLedgerForm({ amount: '', transaction_type: 'PAYOUT', notes: '' });
+      setLedgerMsg('Entry saved!');
+      setTimeout(() => setLedgerMsg(''), 2500);
+      await fetchTodayLedger();
     } catch(err) {
       alert('Failed to save entry');
     }
@@ -46,6 +89,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     fetchDbTables();
+    fetchOpenNotesCount();
     const timer = setInterval(() => setNow(Date.now()), 60000); // update every minute
     return () => clearInterval(timer);
   }, []);
@@ -113,50 +157,125 @@ export default function Dashboard() {
       
       {/* Ledger Modal */}
       {showLedgerModal && (
-        <div className="fixed inset-0 bg-black/60 flex justify-center items-center z-[100]">
-          <div className="bg-white rounded p-6 shadow-xl w-96">
-            <h2 className="text-xl font-black text-slate-800 mb-4">Petty Cash / Ledger</h2>
-            <form onSubmit={handleLedgerSubmit} className="space-y-4">
+        <div className="fixed inset-0 bg-black/60 flex justify-center items-center z-[100] p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="bg-slate-900 text-white px-6 py-4 flex justify-between items-center">
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase">Type</label>
-                <select 
-                  value={ledgerForm.transaction_type} 
-                  onChange={e => setLedgerForm({...ledgerForm, transaction_type: e.target.value})}
-                  className="w-full border border-slate-300 p-2 rounded mt-1 font-bold"
-                >
-                  <option value="FLOAT">Cash In (Float)</option>
-                  <option value="PAYOUT">Cash Out (Expense)</option>
-                </select>
+                <h2 className="text-xl font-black">Petty Cash / Cash Drawer Ledger</h2>
+                <p className="text-xs text-slate-400 font-semibold">Record Cash In (Float) & Cash Out (Expenses) for today</p>
               </div>
-              <div>
-                <label className="text-xs font-bold text-slate-500 uppercase">Amount (₹)</label>
-                <input 
-                  type="number" 
-                  value={ledgerForm.amount}
-                  onChange={e => setLedgerForm({...ledgerForm, amount: e.target.value})}
-                  className="w-full border border-slate-300 p-2 rounded mt-1 font-bold"
-                  required
-                />
+              <button type="button" onClick={() => setShowLedgerModal(false)} className="text-slate-300 hover:text-white font-bold text-sm px-3 py-1 bg-slate-800 rounded">CLOSE</button>
+            </div>
+
+            <div className="p-6 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-6">
+              <form onSubmit={handleLedgerSubmit} className="space-y-4">
+                <h3 className="font-black text-slate-700 text-sm uppercase tracking-wider">Add New Entry</h3>
+                <div>
+                  <label className="text-xs font-bold text-slate-500 uppercase">Type</label>
+                  <select 
+                    value={ledgerForm.transaction_type} 
+                    onChange={e => setLedgerForm({...ledgerForm, transaction_type: e.target.value})}
+                    className="w-full border border-slate-300 p-2.5 rounded mt-1 font-bold"
+                  >
+                    <option value="PAYOUT">Cash Out (Expense / Purchase)</option>
+                    <option value="FLOAT">Cash In (Opening Float / Change)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-500 uppercase">Amount (₹)</label>
+                  <input 
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={ledgerForm.amount}
+                    onChange={e => setLedgerForm({...ledgerForm, amount: e.target.value})}
+                    className="w-full border border-slate-300 p-2.5 rounded mt-1 font-bold"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-500 uppercase">Reason / Item</label>
+                  <input 
+                    type="text" 
+                    value={ledgerForm.notes}
+                    onChange={e => setLedgerForm({...ledgerForm, notes: e.target.value})}
+                    className="w-full border border-slate-300 p-2.5 rounded mt-1 font-bold"
+                    placeholder="e.g. Milk, Ice, Sugar, Opening Float"
+                    required
+                  />
+                </div>
+                {ledgerMsg && (
+                  <div className="bg-green-50 border border-green-200 text-green-700 font-bold text-xs px-3 py-2 rounded">
+                    {ledgerMsg}
+                  </div>
+                )}
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="submit" className="w-full px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-bold shadow-sm">
+                    Save Petty Cash Entry
+                  </button>
+                </div>
+              </form>
+
+              <div className="flex flex-col border-t md:border-t-0 md:border-l border-slate-200 pt-4 md:pt-0 md:pl-6">
+                <div className="flex justify-between items-center mb-3">
+                  <h3 className="font-black text-slate-700 text-sm uppercase tracking-wider">Today's Entries</h3>
+                  <button type="button" onClick={() => { setShowLedgerModal(false); navigate('/reports'); }} className="text-xs font-bold text-blue-600 hover:underline">
+                    Full Reports →
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 mb-3 text-center">
+                  <div className="bg-green-50 border border-green-200 rounded p-2">
+                    <div className="text-[10px] font-bold text-green-700 uppercase">Cash In</div>
+                    <div className="font-black text-green-800 text-sm">₹{(ledgerSummary.total_float || 0).toFixed(2)}</div>
+                  </div>
+                  <div className="bg-red-50 border border-red-200 rounded p-2">
+                    <div className="text-[10px] font-bold text-red-700 uppercase">Cash Out</div>
+                    <div className="font-black text-red-800 text-sm">₹{(ledgerSummary.total_payout || 0).toFixed(2)}</div>
+                  </div>
+                  <div className="bg-blue-50 border border-blue-200 rounded p-2">
+                    <div className="text-[10px] font-bold text-blue-700 uppercase">In Drawer</div>
+                    <div className="font-black text-blue-900 text-sm">₹{(ledgerSummary.expected_drawer_cash || 0).toFixed(2)}</div>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto max-h-64 divide-y divide-slate-100 border border-slate-200 rounded-lg bg-slate-50">
+                  {ledgerLoading ? (
+                    <div className="p-4 text-center text-xs text-slate-400 font-bold">Loading entries...</div>
+                  ) : ledgerSummary.entries.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-400 font-bold">No petty cash entries recorded today.</div>
+                  ) : (
+                    ledgerSummary.entries.map((item) => (
+                      <div key={item.id} className="p-2.5 bg-white flex justify-between items-center gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`text-[10px] font-black px-1.5 py-0.5 rounded ${item.transaction_type === 'FLOAT' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                              {item.transaction_type === 'FLOAT' ? 'IN' : 'OUT'}
+                            </span>
+                            <span className="font-bold text-slate-800 text-xs truncate">{item.notes || 'Manual Entry'}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-semibold mt-0.5">
+                            {formatDateTimeAMPM(item.timestamp)} • {item.staff_name}
+                          </div>
+                        </div>
+                        <span className={`font-black text-sm shrink-0 ${item.transaction_type === 'FLOAT' ? 'text-green-700' : 'text-red-600'}`}>
+                          {item.transaction_type === 'FLOAT' ? '+' : '-'}₹{item.amount.toFixed(2)}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
-              <div>
-                <label className="text-xs font-bold text-slate-500 uppercase">Reason</label>
-                <input 
-                  type="text" 
-                  value={ledgerForm.notes}
-                  onChange={e => setLedgerForm({...ledgerForm, notes: e.target.value})}
-                  className="w-full border border-slate-300 p-2 rounded mt-1 font-bold"
-                  placeholder="e.g. Milk, Supplies"
-                  required
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowLedgerModal(false)} className="px-4 py-2 bg-slate-200 rounded font-bold">Cancel</button>
-                <button type="submit" className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-bold">Save Entry</button>
-              </div>
-            </form>
+            </div>
           </div>
         </div>
       )}
+
+      <NotepadModal
+        isOpen={showNotesModal}
+        onClose={() => setShowNotesModal(false)}
+        onNotesCountChange={setOpenNotesCount}
+      />
 
       {/* Add Table Modal */}
       {showAddTableModal && (
@@ -195,8 +314,16 @@ export default function Dashboard() {
             <span className="text-green-600 text-[9px] font-black tracking-[0.2em] mt-1">~ RESTAURANT POS ~</span>
           </div>
         </div>
-        <div className="flex gap-3">
-          <button onClick={() => setShowLedgerModal(true)} className="px-2 py-1 text-sm md:px-4 md:py-2 bg-amber-600 text-white font-bold rounded shadow hover:bg-amber-500 flex items-center gap-1">
+        <div className="flex flex-wrap gap-2 md:gap-3">
+          <button onClick={() => setShowNotesModal(true)} className="px-2 py-1 text-sm md:px-4 md:py-2 bg-purple-600 text-white font-bold rounded shadow hover:bg-purple-500 flex items-center gap-1.5">
+            <StickyNote size={16} /> Notepad
+            {openNotesCount > 0 && (
+              <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded-full">
+                {openNotesCount}
+              </span>
+            )}
+          </button>
+          <button onClick={openLedgerModal} className="px-2 py-1 text-sm md:px-4 md:py-2 bg-amber-600 text-white font-bold rounded shadow hover:bg-amber-500 flex items-center gap-1">
             <DollarSign size={16} /> Petty Cash
           </button>
           <button onClick={() => handleDirectOrder('DELIVERY')} className="px-2 py-1 text-sm md:px-6 md:py-2 bg-slate-800 text-white font-bold rounded shadow hover:bg-slate-700">

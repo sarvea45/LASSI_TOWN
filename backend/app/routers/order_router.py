@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from decimal import Decimal
+from datetime import datetime, date, timedelta, timezone
 
 from ..database import get_db
 from ..models import Order, OrderItem, ProductVariant, CashLedger, Shift, User, ShiftStatusEnum, TransactionTypeEnum
@@ -10,6 +11,18 @@ from ..auth import get_current_user
 from ..utils.printer import print_receipt_job
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
+
+
+def to_utc_iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    return aware.isoformat().replace("+00:00", "Z")
+
+
+def local_naive_to_utc_naive(local_dt: datetime) -> datetime:
+    local_tz = datetime.now().astimezone().tzinfo
+    return local_dt.replace(tzinfo=local_tz).astimezone(timezone.utc).replace(tzinfo=None)
 
 @router.post("")
 def create_order(order_data: OrderCreate, background_tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -109,7 +122,7 @@ def create_order(order_data: OrderCreate, background_tasks: BackgroundTasks, db:
         "tax_total": float(tax_total),
         "discount_amount": float(order_data.discount_amount),
         "net_total": float(new_order.net_total),
-        "created_at": new_order.created_at.isoformat() if new_order.created_at else None,
+        "created_at": to_utc_iso(new_order.created_at),
         "items": receipt_items
     }
     background_tasks.add_task(print_receipt_job, receipt_data)
@@ -118,8 +131,6 @@ def create_order(order_data: OrderCreate, background_tasks: BackgroundTasks, db:
 
 @router.get("/daily")
 def get_daily_sales(start_date: str = None, end_date: str = None, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    from datetime import date, datetime, timedelta
-    
     if not start_date and not end_date:
         now = datetime.now()
         if now.hour < 3:
@@ -127,16 +138,19 @@ def get_daily_sales(start_date: str = None, end_date: str = None, db: Session = 
         else:
             business_date = now.date()
         
-        start_dt = datetime.combine(business_date, datetime.min.time()) + timedelta(hours=3)
-        end_dt = start_dt + timedelta(days=1)
+        local_start = datetime.combine(business_date, datetime.min.time()) + timedelta(hours=3)
+        local_end = local_start + timedelta(days=1)
     else:
         if not start_date:
             start_date = date.today().isoformat()
         if not end_date:
             end_date = start_date
             
-        start_dt = datetime.strptime(start_date, "%Y-%m-%d") + timedelta(hours=3)
-        end_dt = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1, hours=3)
+        local_start = datetime.strptime(start_date, "%Y-%m-%d") + timedelta(hours=3)
+        local_end = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1, hours=3)
+
+    start_dt = local_naive_to_utc_naive(local_start)
+    end_dt = local_naive_to_utc_naive(local_end)
     
     orders = db.query(Order).filter(Order.created_at >= start_dt, Order.created_at < end_dt).all()
     
@@ -148,7 +162,7 @@ def get_daily_sales(start_date: str = None, end_date: str = None, db: Session = 
     transactions = [
         {
             "display_id": o.display_id,
-            "created_at": o.created_at.isoformat(),
+            "created_at": to_utc_iso(o.created_at),
             "net_total": float(o.net_total),
             "payment_method": o.payment_method,
             "order_type": o.order_type,

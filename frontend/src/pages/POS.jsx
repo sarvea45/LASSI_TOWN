@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import useStore from '../store/useStore';
 import useMenuRealtime from '../hooks/useMenuRealtime';
-import { ArrowLeft, Plus, Minus, Trash2, UtensilsCrossed, Search, Pause, Activity, ListOrdered, RefreshCw, Scissors, Gift } from 'lucide-react';
+import { formatTimeAMPM } from '../utils/dateTime';
+import { ArrowLeft, Plus, Minus, Trash2, UtensilsCrossed, Search, Pause, Activity, ListOrdered, RefreshCw, Scissors, Gift, StickyNote } from 'lucide-react';
+import NotepadModal from '../components/common/NotepadModal';
 
 export default function POS() {
   const [products, setProducts] = useState([]);
@@ -42,6 +44,17 @@ export default function POS() {
   const [todayOrders, setTodayOrders] = useState([]);
   const [directPrinterActive, setDirectPrinterActive] = useState(false);
   const [togglingProductId, setTogglingProductId] = useState(null);
+  const [showNotesModal, setShowNotesModal] = useState(false);
+  const [openNotesCount, setOpenNotesCount] = useState(0);
+
+  const fetchOpenNotesCount = async () => {
+    try {
+      const res = await api.getNotes();
+      if (Array.isArray(res.data)) {
+        setOpenNotesCount(res.data.filter((n) => !n.is_done).length);
+      }
+    } catch {}
+  };
 
   const fetchPrinterStatus = async () => {
     try {
@@ -79,19 +92,20 @@ export default function POS() {
   useEffect(() => {
     fetchProducts();
     fetchPrinterStatus();
+    fetchOpenNotesCount();
     if (searchInputRef.current) searchInputRef.current.focus();
   }, []);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (selectedProduct || showSettleModal || showDiscountModal || showSplitModal) return; 
+      if (selectedProduct || showSettleModal || showDiscountModal || showSplitModal || showNotesModal) return; 
       if (e.key === 'F4') { e.preventDefault(); handleKOT(); }
-      if (e.key === 'F8') { e.preventDefault(); handlePrintBill(); }
+      if (e.key === 'F8') { e.preventDefault(); handleKOTOnly(); }
       if (e.key === 'F9') { e.preventDefault(); openSettleModal(); }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cart, selectedProduct, showSettleModal, showDiscountModal, showSplitModal]);
+  }, [cart, selectedProduct, showSettleModal, showDiscountModal, showSplitModal, showNotesModal]);
 
   const fetchProducts = async () => {
     try {
@@ -327,7 +341,7 @@ export default function POS() {
     const cashierName = "Admin";
     const kotTotalQty = itemsToPrint.reduce((acc, item) => acc + item.qty, 0);
     const totalQty = billItemsList.reduce((acc, item) => acc + item.qty, 0);
-    const dashedLine = `<div>------------------------------------------</div>`;
+    const dashedLine = `<div style="border-top: 1px dashed #000; margin: 5px 0;"></div>`;
     const includeKOT = printMode === 'BOTH' || printMode === 'KOT_ONLY';
     const includeBill = printMode === 'BOTH' || printMode === 'BILL_ONLY';
 
@@ -345,12 +359,12 @@ export default function POS() {
     let billItemsHtml = '';
     if (includeBill) {
       billItemsHtml = billItemsList.map((item, idx) => `
-        <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
+        <div style="display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 15px; font-weight: bold;">
           <span style="flex: 0 0 10%; text-align: left;">${idx + 1}</span>
           <span style="flex: 1; text-align: left;">${item.name}</span>
-          <span style="flex: 0 0 15%; text-align: center;">${item.qty}</span>
-          <span style="flex: 0 0 20%; text-align: right;">${item.price.toFixed(2)}</span>
-          <span style="flex: 0 0 20%; text-align: right;">${(item.price * item.qty).toFixed(2)}</span>
+          <span style="flex: 0 0 14%; text-align: center;">${item.qty}</span>
+          <span style="flex: 0 0 21%; text-align: right;">${item.price.toFixed(2)}</span>
+          <span style="flex: 0 0 22%; text-align: right;">${(item.price * item.qty).toFixed(2)}</span>
         </div>
       `).join('');
     }
@@ -362,7 +376,7 @@ export default function POS() {
           <title>Receipt</title>
           <style>
               @page { margin: 0; }
-              body { font-family: 'Courier New', Courier, monospace; width: 80mm; margin: 0 auto; padding: 10px; font-size: 12px; line-height: 1.2; color: #000; background: #fff; }
+              body { font-family: 'Courier New', Courier, monospace; width: 80mm; margin: 0 auto; padding: 10px; font-size: 14px; line-height: 1.3; color: #000; background: #fff; }
               .center { text-align: center; }
               .bold { font-weight: bold; }
               .flex-between { display: flex; justify-content: space-between; }
@@ -403,62 +417,64 @@ export default function POS() {
           
           ${!includeBill ? '' : `
           ${includeKOT ? '<br><br><div style="page-break-after: always;"></div>' : ''}
-          <div class="center bold" style="font-size: 18px; text-transform: uppercase;">Lassi town</div>
-          <div class="center" style="font-size: 10px; margin: 5px 0;">D.no 10-57/1, Near SKBR Collage Road,<br>Amalapuram, Edarapalle-533201.</div>
-          <div class="center bold">G.S.T - 37CSKPN0627A1ZZ</div>
-          ${isNC ? `<div class="center bold" style="font-size: 16px; margin-top: 5px;">*** NON-CHARGEABLE (NC) ***</div>` : ''}
-          ${!displayId && !isNC ? `<div class="center bold" style="font-size: 16px; margin-top: 5px;">*** ESTIMATE ***</div>` : ''}
+          <div style="font-size: 15px;">
+          <div class="center bold" style="font-size: 24px; text-transform: uppercase;">Lassi town</div>
+          <div class="center" style="font-size: 13px; margin: 5px 0;">D.no 10-57/1, Near SKBR Collage Road,<br>Amalapuram, Edarapalle-533201.</div>
+          <div class="center bold" style="font-size: 13px;">G.S.T - 37CSKPN0627A1ZZ</div>
+          ${isNC ? `<div class="center bold" style="font-size: 18px; margin-top: 5px;">*** NON-CHARGEABLE (NC) ***</div>` : ''}
+          ${!displayId && !isNC ? `<div class="center bold" style="font-size: 18px; margin-top: 5px;">*** ESTIMATE ***</div>` : ''}
           ${dashedLine}
-          <div>Name: </div>
+          <div style="font-size: 14px;">Name: </div>
           ${dashedLine}
-          <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
+          <div style="display: flex; justify-content: space-between; margin-bottom: 3px; font-size: 14px; font-weight: bold;">
             <span style="flex: 1;">Date: ${dateStr.split(' ')[0]} ${dateStr.split(' ')[1]}</span>
             <span style="flex: 1; text-align: right;">${orderConfig.order_type === 'DINE_IN' ? 'Dine In' : 'Takeaway'}: ${orderConfig.table_number || ''}</span>
           </div>
-          <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
+          <div style="display: flex; justify-content: space-between; margin-bottom: 3px; font-size: 14px; font-weight: bold;">
             <span style="flex: 1;">Cashier: ${cashierName}</span>
             <span style="flex: 1; text-align: right;">Bill No.: ${billNo}</span>
           </div>
-          <div style="display: flex; justify-content: space-between;">
+          <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: bold;">
             <span style="flex: 1;">Token No.: ${tokenNo}</span><span style="flex: 1;"></span>
           </div>
           ${dashedLine}
-          <div style="display: flex; justify-content: space-between; font-weight: bold;">
+          <div style="display: flex; justify-content: space-between; font-weight: bold; font-size: 15px;">
             <span style="flex: 0 0 10%; text-align: left;">No.</span>
             <span style="flex: 1; text-align: left;">Item</span>
-            <span style="flex: 0 0 15%; text-align: center;">Qty.</span>
-            <span style="flex: 0 0 20%; text-align: right;">Price</span>
-            <span style="flex: 0 0 20%; text-align: right;">Amount</span>
+            <span style="flex: 0 0 14%; text-align: center;">Qty</span>
+            <span style="flex: 0 0 21%; text-align: right;">Price</span>
+            <span style="flex: 0 0 22%; text-align: right;">Amt</span>
           </div>
           ${dashedLine}
           ${billItemsHtml}
           ${dashedLine}
-          <div class="flex-between bold">
+          <div class="flex-between bold" style="font-size: 15px;">
             <span>Total Qty: ${totalQty}</span>
-            <span>Sub Total ${rawSubtotal.toFixed(2)}</span>
+            <span>Sub Total ₹${rawSubtotal.toFixed(2)}</span>
           </div>
           ${discountAmount > 0 ? `
-          <div class="flex-between bold" style="font-size: 11px;">
+          <div class="flex-between bold" style="font-size: 14px;">
             <span>Discount</span>
             <span>-${discountAmount.toFixed(2)}</span>
           </div>
           ` : ''}
-          <div class="flex-between bold" style="font-size: 11px;">
+          <div class="flex-between bold" style="font-size: 14px;">
             <span>CGST (2.5%)</span>
             <span>${cgst.toFixed(2)}</span>
           </div>
-          <div class="flex-between bold" style="font-size: 11px;">
+          <div class="flex-between bold" style="font-size: 14px;">
             <span>SGST (2.5%)</span>
             <span>${sgst.toFixed(2)}</span>
           </div>
           ${dashedLine}
-          <div class="flex-between bold" style="font-size: 14px;">
+          <div class="flex-between bold" style="font-size: 20px; margin: 4px 0;">
             <span></span>
             <span>Grand Total ₹${total.toFixed(2)}</span>
           </div>
           ${dashedLine}
-          <div class="center" style="margin-top: 10px;">
+          <div class="center bold" style="margin-top: 10px; font-size: 15px;">
             ${!displayId ? 'NOT PAID' : 'Thank you<br>Visit again..!'}
+          </div>
           </div>
           `}
         </body>
@@ -532,27 +548,32 @@ export default function POS() {
     doPrint(unprinted, 'BOTH', null, cart);
   };
 
-  const handlePrintBill = async () => {
-    if (cart.length === 0) return;
+  const handleKOTOnly = async () => {
+    const unprinted = cart.filter(i => !i.printed_in_kot);
+    if (unprinted.length === 0) {
+      setToast('No new items to KOT!');
+      setTimeout(() => setToast(''), 2000);
+      return;
+    }
 
     if (directPrinterActive) {
       try {
-        const res = await api.printBillDirect(buildPrintPayload(cart));
+        const res = await api.printKOTDirect(buildPrintPayload(unprinted, { include_bill: false }));
         if (res.data?.printed_directly) {
-          markTableBillPrinted(activeTableId);
-          setToast(`Bill sent to ${res.data.printer}`);
+          markTableKOTPrinted(activeTableId);
+          setToast(`KOT sent to ${res.data.printer}`);
           setTimeout(() => setToast(''), 2500);
           return;
         }
       } catch (err) {
-        alert(err.response?.data?.detail || 'Direct Bill print failed. Opening browser print instead.');
+        alert(err.response?.data?.detail || 'Direct KOT print failed. Opening browser print instead.');
       }
     }
 
-    markTableBillPrinted(activeTableId);
-    setToast('Bill Printed');
+    markTableKOTPrinted(activeTableId);
+    setToast('KOT Printed');
     setTimeout(() => setToast(''), 2000);
-    doPrint(cart, 'BILL_ONLY');
+    doPrint(unprinted, 'KOT_ONLY');
   };
 
   const handleSettle = async () => {
@@ -656,6 +677,18 @@ export default function POS() {
             className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 px-3 py-1 rounded text-xs font-bold transition-colors text-blue-400"
           >
             <ListOrdered size={14} /> Orders
+          </button>
+          <button
+            onClick={() => setShowNotesModal(true)}
+            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-3 py-1 rounded text-xs font-bold transition-colors text-amber-300"
+            title="Bookings, Tasks & Instructions Notepad"
+          >
+            <StickyNote size={14} /> Notepad
+            {openNotesCount > 0 && (
+              <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-1.5 rounded-full">
+                {openNotesCount}
+              </span>
+            )}
           </button>
           <button 
             onClick={async () => {
@@ -881,11 +914,11 @@ export default function POS() {
                 <span className="text-[10px] opacity-80">(F4)</span>
               </button>
               <button 
-                onClick={handlePrintBill} 
+                onClick={handleKOTOnly} 
                 disabled={cart.length === 0} 
                 className="bg-blue-600 text-white py-3 rounded font-black text-sm hover:bg-blue-700 active:scale-95 shadow disabled:opacity-50 flex flex-col items-center justify-center leading-tight"
               >
-                <span>Print Bill</span>
+                <span>KOT</span>
                 <span className="text-[10px] opacity-80">(F8)</span>
               </button>
               <button 
@@ -1185,7 +1218,7 @@ export default function POS() {
                         <div className="flex justify-between items-start mb-2">
                           <div>
                             <span className="font-bold text-slate-800 text-sm">{ho.orderConfig.order_type === 'DINE_IN' ? `Table ${ho.originalTable}` : ho.orderConfig.order_type}</span>
-                            <div className="text-xs text-slate-500">{new Date(ho.timestamp).toLocaleTimeString()}</div>
+                            <div className="text-xs text-slate-500">{formatTimeAMPM(ho.timestamp)}</div>
                           </div>
                           <span className="font-black text-green-700">₹{ho.cart.reduce((sum, item) => sum + (item.price * item.qty), 0).toFixed(2)}</span>
                         </div>
@@ -1219,7 +1252,7 @@ export default function POS() {
                       <div key={idx} className="bg-white p-3 rounded shadow-sm border border-slate-200 flex justify-between items-center">
                         <div>
                           <div className="font-bold text-slate-800 text-sm">{tx.display_id}</div>
-                          <div className="text-xs text-slate-500">{new Date(tx.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</div>
+                          <div className="text-xs text-slate-500">{formatTimeAMPM(tx.created_at)}</div>
                         </div>
                         <div className="text-right">
                           <div className="font-black text-slate-800">₹{tx.net_total.toFixed(2)}</div>
@@ -1258,6 +1291,12 @@ export default function POS() {
             </button>
           </div>
         )}
+
+        <NotepadModal
+          isOpen={showNotesModal}
+          onClose={() => setShowNotesModal(false)}
+          onNotesCountChange={setOpenNotesCount}
+        />
 
     </div>
   );

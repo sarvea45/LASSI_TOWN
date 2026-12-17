@@ -6,8 +6,10 @@ echo ===================================================
 echo           Starting Lassi Town POS System
 echo ===================================================
 
-:: 0. Stop any stale server instance on port 8000
+:: 0. Stop any stale server or tunnel instances on port 8000
 taskkill /f /im LassiTownServer.exe >nul 2>&1
+taskkill /f /im ngrok.exe >nul 2>&1
+taskkill /f /im cloudflared.exe >nul 2>&1
 
 :: 1. Launch Native POS Server in its own hidden window (isolated from this console)
 echo [1/3] Starting Lassi Town native server...
@@ -51,13 +53,33 @@ echo ===================================================
 echo Default Admin PIN: 1234
 echo Local URL: http://localhost:8000
 echo.
-echo Starting Cloudflare Mobile Remote Access Tunnel...
-echo Waiter tablets/phones can connect using the URL below.
-echo.
 
-if exist "%~dp0cloudflared.exe" (
+set "NGROK_DOMAIN=https://purebred-snorkel-heroism.ngrok-free.dev"
+set "NGROK_CMD="
+if exist "%~dp0ngrok.exe" (
+    set "NGROK_CMD=%~dp0ngrok.exe"
+) else (
+    where ngrok >nul 2>&1 && set "NGROK_CMD=ngrok"
+)
+
+if defined NGROK_CMD (
+    echo Starting Permanent ngrok Mobile Tunnel...
+    echo Permanent Mobile URL: %NGROK_DOMAIN%
+    echo Keep this window minimized while using mobile devices.
+    echo.
+    "%NGROK_CMD%" http 8000 --url "%NGROK_DOMAIN%"
+    if errorlevel 1 (
+        echo.
+        echo [!] ngrok exited with an error. If this is your first time, run:
+        echo     ngrok config add-authtoken YOUR_NGROK_AUTHTOKEN
+        pause
+    )
+) else if exist "%~dp0cloudflared.exe" (
+    echo ngrok not found; starting temporary Cloudflare Mobile Tunnel...
+    echo Waiter tablets/phones can connect using the URL below.
+    echo.
     "%~dp0cloudflared.exe" tunnel --url http://localhost:8000
 ) else (
-    echo Cloudflare tunnel executable not found. Running in local network mode.
+    echo Tunnel executable not found. Running in local network mode.
     pause
 )

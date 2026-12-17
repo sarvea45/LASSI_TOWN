@@ -464,7 +464,7 @@ def build_kot_lines(payload: dict) -> list:
 
 
 def build_bill_lines(payload: dict) -> list:
-    now_str = datetime.now().strftime("%d/%m/%y %H:%M")
+    now_str = datetime.now().strftime("%d/%m/%y %I:%M %p")
     token_no = payload.get("token_no") or "DIRECT"
     bill_no = payload.get("display_id") or "ESTIMATE"
     order_type = "Dine In" if payload.get("order_type") == "DINE_IN" else (payload.get("order_type") or "Takeaway")
@@ -472,34 +472,34 @@ def build_bill_lines(payload: dict) -> list:
     is_nc = bool(payload.get("is_nc", False))
 
     lines = [
-        ("LASSI TOWN", True, "center", 14),
-        ("D.no 10-57/1, Near SKBR College Rd,", False, "center", 8),
-        ("Amalapuram, Edarapalle-533201.", False, "center", 8),
-        ("G.S.T - 37CSKPN0627A1ZZ", True, "center", 8),
+        ("LASSI TOWN", True, "center", 18),
+        ("D.no 10-57/1, Near SKBR College Rd,", False, "center", 10),
+        ("Amalapuram, Edarapalle-533201.", False, "center", 10),
+        ("G.S.T - 37CSKPN0627A1ZZ", True, "center", 10),
     ]
     if is_nc:
-        lines.append(("*** NON-CHARGEABLE (NC) ***", True, "center", 9))
+        lines.append(("*** NON-CHARGEABLE (NC) ***", True, "center", 11))
     elif not payload.get("display_id"):
-        lines.append(("*** ESTIMATE ***", True, "center", 9))
+        lines.append(("*** ESTIMATE ***", True, "center", 11))
 
     lines.extend([
-        ("-" * 40, False, "left", 8),
-        (f"Date: {now_str}  {order_type}: {table_no}", False, "left", 8),
-        (f"Cashier: Admin    Bill: {bill_no}", False, "left", 8),
-        (f"Token No.: {token_no}", False, "left", 8),
-        ("-" * 40, False, "left", 8),
-        (f"{'Item':<18} {'Qty':>4} {'Rate':>7} {'Amt':>8}", True, "left", 8),
-        ("-" * 40, False, "left", 8),
+        ("-" * 32, False, "left", 11),
+        (f"Date: {now_str}", False, "left", 10),
+        (f"{order_type}: {table_no}  Token: {token_no}", False, "left", 10),
+        (f"Bill: {bill_no}  Cashier: Admin", False, "left", 10),
+        ("-" * 32, False, "left", 11),
+        (f"{'Item':<13} {'Qt':>2} {'Rate':>7} {'Amt':>7}", True, "left", 11),
+        ("-" * 32, False, "left", 11),
     ])
 
     total_qty = 0
     for item in payload.get("items", []):
-        name = (item.get("name") or "Item")[:17]
+        name = (item.get("name") or "Item")[:13]
         qty = int(item.get("qty", 1))
         price = float(item.get("price", 0.0))
         amt = qty * price
         total_qty += qty
-        lines.append((f"{name:<18} {qty:>4} {price:>7.2f} {amt:>8.2f}", False, "left", 8))
+        lines.append((f"{name:<13} {qty:>2} {price:>7.2f} {amt:>7.2f}", True, "left", 11))
 
     raw_subtotal = float(payload.get("raw_subtotal", 0.0))
     discount = float(payload.get("discount_amount", 0.0))
@@ -507,17 +507,17 @@ def build_bill_lines(payload: dict) -> list:
     sgst = float(payload.get("sgst", 0.0))
     total = float(payload.get("total", 0.0))
 
-    lines.append(("-" * 40, False, "left", 8))
-    lines.append((f"Total Qty: {total_qty:<8} SubTotal: {raw_subtotal:>8.2f}", False, "left", 8))
+    lines.append(("-" * 32, False, "left", 11))
+    lines.append((f"Qty: {total_qty:<4}   SubTotal: {raw_subtotal:>9.2f}", True, "left", 11))
     if discount > 0:
-        lines.append((f"{'Discount:':<28} -{discount:>10.2f}", False, "left", 8))
-    lines.append((f"{'CGST (2.5%):':<29} {cgst:>10.2f}", False, "left", 8))
-    lines.append((f"{'SGST (2.5%):':<29} {sgst:>10.2f}", False, "left", 8))
-    lines.append(("-" * 40, False, "left", 8))
-    lines.append((f"Grand Total: Rs.{total:.2f}", True, "right", 12))
-    lines.append(("-" * 40, False, "left", 8))
-    lines.append((f"{'NOT PAID' if not payload.get('display_id') else 'Thank you! Visit again..!'}", False, "center", 8))
-    lines.append((" ", False, "left", 9))
+        lines.append((f"{'Discount:':<21} -{discount:>9.2f}", False, "left", 11))
+    lines.append((f"{'CGST (2.5%):':<22} {cgst:>9.2f}", False, "left", 11))
+    lines.append((f"{'SGST (2.5%):':<22} {sgst:>9.2f}", False, "left", 11))
+    lines.append(("-" * 32, False, "left", 11))
+    lines.append((f"Grand Total: Rs.{total:.2f}", True, "right", 14))
+    lines.append(("-" * 32, False, "left", 11))
+    lines.append((f"{'NOT PAID' if not payload.get('display_id') else 'Thank you! Visit again..!'}", True, "center", 11))
+    lines.append((" ", False, "left", 10))
     return lines
 
 
@@ -580,10 +580,10 @@ def build_kot_escpos(payload: dict, auto_cut: bool = True) -> bytes:
 
 
 def build_bill_escpos(payload: dict, auto_cut: bool = True, open_drawer: bool = False) -> bytes:
-    """Format 80mm Customer Bill into ESC/POS bytes."""
+    """Format 80mm Customer Bill into ESC/POS bytes with large customer-friendly text."""
     p = Dummy()
     p._raw(b"\x1b@")  # Initialize printer
-    now_str = datetime.now().strftime("%d/%m/%y %H:%M")
+    now_str = datetime.now().strftime("%d/%m/%y %I:%M %p")
     token_no = payload.get("token_no") or "DIRECT"
     bill_no = payload.get("display_id") or "ESTIMATE"
     order_type = "Dine In" if payload.get("order_type") == "DINE_IN" else (payload.get("order_type") or "Takeaway")
@@ -595,25 +595,28 @@ def build_bill_escpos(payload: dict, auto_cut: bool = True, open_drawer: bool = 
     p.set(align="center", bold=False, custom_size=False, width=1, height=1)
     p.text("D.no 10-57/1, Near SKBR College Road,\n")
     p.text("Amalapuram, Edarapalle-533201.\n")
-    p.set(align="center", bold=True)
+    p.set(align="center", bold=True, custom_size=True, width=1, height=2)
     p.text("G.S.T - 37CSKPN0627A1ZZ\n")
     if is_nc:
         p.text("*** NON-CHARGEABLE (NC) ***\n")
     elif not payload.get("display_id"):
         p.text("*** ESTIMATE ***\n")
 
-    p.set(align="left", bold=False)
+    p.set(align="left", bold=False, custom_size=False, width=1, height=1)
     p.text("-" * 42 + "\n")
-    p.text(f"Date: {now_str:<18} {_safe_ascii(order_type)}: {_safe_ascii(str(table_no))}\n")
-    p.text(f"Cashier: Admin{'':<8} Bill: {_safe_ascii(bill_no)}\n")
-    p.text(f"Token No.: {_safe_ascii(token_no)}\n")
+    p.set(align="left", bold=True, custom_size=True, width=1, height=2)
+    p.text(f"Date: {now_str}\n")
+    p.text(f"{_safe_ascii(order_type)}: {_safe_ascii(str(table_no))}  Token: {_safe_ascii(token_no)}\n")
+    p.text(f"Bill: {_safe_ascii(bill_no)}  Cashier: Admin\n")
+    p.set(align="left", bold=False, custom_size=False, width=1, height=1)
     p.text("-" * 42 + "\n")
-    p.set(align="left", bold=True)
+    p.set(align="left", bold=True, custom_size=True, width=1, height=2)
     p.text(f"{'Item':<20} {'Qty':>4} {'Rate':>7} {'Amt':>8}\n")
-    p.set(align="left", bold=False)
+    p.set(align="left", bold=False, custom_size=False, width=1, height=1)
     p.text("-" * 42 + "\n")
 
     total_qty = 0
+    p.set(align="left", bold=True, custom_size=True, width=1, height=2)
     for item in payload.get("items", []):
         name = _safe_ascii(item.get("name") or "Item")[:19]
         qty = int(item.get("qty", 1))
@@ -628,17 +631,22 @@ def build_bill_escpos(payload: dict, auto_cut: bool = True, open_drawer: bool = 
     sgst = float(payload.get("sgst", 0.0))
     total = float(payload.get("total", 0.0))
 
+    p.set(align="left", bold=False, custom_size=False, width=1, height=1)
     p.text("-" * 42 + "\n")
+    p.set(align="left", bold=True, custom_size=True, width=1, height=2)
     p.text(f"Total Qty: {total_qty:<10} Sub Total: {raw_subtotal:>9.2f}\n")
     if discount > 0:
         p.text(f"{'Discount:':<29} -{discount:>11.2f}\n")
+    p.set(align="left", bold=False, custom_size=True, width=1, height=2)
     p.text(f"{'CGST (2.5%):':<30} {cgst:>11.2f}\n")
     p.text(f"{'SGST (2.5%):':<30} {sgst:>11.2f}\n")
+    p.set(align="left", bold=False, custom_size=False, width=1, height=1)
     p.text("-" * 42 + "\n")
-    p.set(align="right", bold=True, custom_size=True, width=1, height=2)
-    p.text(f"Grand Total: Rs.{total:.2f}\n")
+    p.set(align="right", bold=True, custom_size=True, width=2, height=2)
+    p.text(f"TOTAL: Rs.{total:.2f}\n")
     p.set(align="center", bold=False, custom_size=False, width=1, height=1)
     p.text("-" * 42 + "\n")
+    p.set(align="center", bold=True, custom_size=True, width=1, height=2)
     p.text(f"{'NOT PAID' if not payload.get('display_id') else 'Thank you! Visit again..!'}\n\n\n\n")
 
     if auto_cut:

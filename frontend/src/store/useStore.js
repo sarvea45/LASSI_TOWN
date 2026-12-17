@@ -1,37 +1,112 @@
 import { create } from 'zustand';
 
-// Initialize 20 tables + 1 special 'DIRECT' slot
-const initialTables = {};
-for (let i = 1; i <= 20; i++) {
-  initialTables[i.toString()] = {
-    id: i.toString(),
-    status: 'BLANK', // 'BLANK' | 'RUNNING_KOT' | 'PRINTED_BILL'
+const AUTH_STORAGE_KEY = 'lassitown_auth';
+const POS_STORAGE_KEY = 'lassitown_pos_state';
+const EMPTY_AUTH = { token: null, user_id: null, role: null, branch_id: null };
+
+function buildDefaultTables() {
+  const initialTables = {};
+  for (let i = 1; i <= 20; i++) {
+    initialTables[i.toString()] = {
+      id: i.toString(),
+      status: 'BLANK', // 'BLANK' | 'RUNNING_KOT' | 'PRINTED_BILL'
+      startTime: null,
+      cart: [],
+      discount: { type: 'NONE', value: 0 }, // type: 'PERCENT', 'FLAT', 'NONE'
+      isNC: false,
+      orderConfig: { order_type: 'DINE_IN', table_number: i.toString() }
+    };
+  }
+  initialTables['DIRECT'] = {
+    id: 'DIRECT',
+    status: 'BLANK',
     startTime: null,
     cart: [],
-    discount: { type: 'NONE', value: 0 }, // type: 'PERCENT', 'FLAT', 'NONE'
+    discount: { type: 'NONE', value: 0 },
     isNC: false,
-    orderConfig: { order_type: 'DINE_IN', table_number: i.toString() }
+    orderConfig: { order_type: 'TAKEAWAY', table_number: '' }
   };
+  return initialTables;
 }
-initialTables['DIRECT'] = {
-  id: 'DIRECT',
-  status: 'BLANK',
-  startTime: null,
-  cart: [],
-  discount: { type: 'NONE', value: 0 },
-  isNC: false,
-  orderConfig: { order_type: 'TAKEAWAY', table_number: '' }
-};
+
+function isTokenUnexpired(token) {
+  try {
+    if (!token || typeof token !== 'string') return false;
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (payload.exp && payload.exp * 1000 <= Date.now()) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadPersistedAuth() {
+  try {
+    if (typeof localStorage === 'undefined') return EMPTY_AUTH;
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return EMPTY_AUTH;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.token || !isTokenUnexpired(parsed.token)) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return EMPTY_AUTH;
+    }
+    return parsed;
+  } catch {
+    return EMPTY_AUTH;
+  }
+}
+
+function loadPersistedPosState() {
+  const defaults = {
+    tables: buildDefaultTables(),
+    activeTableId: 'DIRECT',
+    heldOrders: [],
+  };
+  try {
+    if (typeof localStorage === 'undefined') return defaults;
+    const raw = localStorage.getItem(POS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      tables: parsed?.tables && parsed.tables['DIRECT'] ? parsed.tables : defaults.tables,
+      activeTableId: parsed?.activeTableId || 'DIRECT',
+      heldOrders: Array.isArray(parsed?.heldOrders) ? parsed.heldOrders : [],
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+const persistedPos = loadPersistedPosState();
 
 const useStore = create((set, get) => ({
-  auth: { token: null, user_id: null, role: null, branch_id: null },
+  auth: loadPersistedAuth(),
   
-  tables: initialTables,
-  activeTableId: 'DIRECT',
-  heldOrders: [],
+  tables: persistedPos.tables,
+  activeTableId: persistedPos.activeTableId,
+  heldOrders: persistedPos.heldOrders,
 
-  setAuth: (authData) => set({ auth: authData }),
-  clearAuth: () => set({ auth: { token: null, user_id: null, role: null, branch_id: null } }),
+  setAuth: (authData) => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authData));
+      }
+    } catch {}
+    set({ auth: authData });
+  },
+  clearAuth: () => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+      }
+    } catch {}
+    set({ auth: EMPTY_AUTH });
+  },
 
   
   deleteTable: (id) => set((state) => {
@@ -275,5 +350,26 @@ const useStore = create((set, get) => ({
     }
   }))
 }));
+
+useStore.subscribe((state, prevState) => {
+  if (
+    state.tables !== prevState.tables ||
+    state.activeTableId !== prevState.activeTableId ||
+    state.heldOrders !== prevState.heldOrders
+  ) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(
+          POS_STORAGE_KEY,
+          JSON.stringify({
+            tables: state.tables,
+            activeTableId: state.activeTableId,
+            heldOrders: state.heldOrders,
+          })
+        );
+      }
+    } catch {}
+  }
+});
 
 export default useStore;

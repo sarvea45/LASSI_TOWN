@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api';
-import { Activity, IndianRupee, CreditCard, Utensils, Search, Download, Printer, PieChart, Tag, FileText } from 'lucide-react';
+import { formatDateTimeAMPM, formatCsvDateTimeAMPM } from '../utils/dateTime';
+import { Activity, IndianRupee, CreditCard, Utensils, Search, Download, Printer, PieChart, Tag, FileText, Wallet, Trash2 } from 'lucide-react';
 
 export default function Reports() {
   const getTodayStr = () => new Date().toLocaleDateString('en-CA');
@@ -23,6 +24,14 @@ export default function Reports() {
     total_nc_lost: 0,
     transactions: []
   });
+  const [ledgerData, setLedgerData] = useState({
+    total_float: 0,
+    total_payout: 0,
+    total_cash_sales: 0,
+    net_petty_cash: 0,
+    expected_drawer_cash: 0,
+    entries: []
+  });
 
   const [loading, setLoading] = useState(true);
 
@@ -33,14 +42,16 @@ export default function Reports() {
   const fetchAllData = async (start = startDate, end = endDate) => {
     setLoading(true);
     try {
-      const [salesRes, itemsRes, discountRes] = await Promise.all([
+      const [salesRes, itemsRes, discountRes, ledgerRes] = await Promise.all([
         api.get(`/api/orders/daily?start_date=${start}&end_date=${end}`),
         api.get(`/api/reports/items?start_date=${start}&end_date=${end}`),
-        api.get(`/api/reports/discounts?start_date=${start}&end_date=${end}`)
+        api.get(`/api/reports/discounts?start_date=${start}&end_date=${end}`),
+        api.getLedgerEntries(start, end)
       ]);
       setSalesData(salesRes.data);
       setItemWiseData(itemsRes.data);
       setDiscountData(discountRes.data);
+      setLedgerData(ledgerRes.data);
     } catch (err) {
       console.error(err);
     } finally {
@@ -80,7 +91,7 @@ export default function Reports() {
   const exportToCSV = () => {
     const headers = ['Date', 'Bill No', 'Order Type', 'Payment Method', 'Base Amount', 'CGST (2.5%)', 'SGST (2.5%)', 'Discount', 'Grand Total'];
     const rows = salesData.transactions.map(tx => {
-      const dateStr = new Date(tx.created_at).toLocaleString('en-GB').replace(/,/g, '');
+      const dateStr = formatCsvDateTimeAMPM(tx.created_at);
       const cgst = ((tx.tax_total || 0) / 2).toFixed(2);
       const sgst = ((tx.tax_total || 0) / 2).toFixed(2);
       return [
@@ -121,6 +132,34 @@ export default function Reports() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const exportLedgerToCSV = () => {
+    const headers = ['Date & Time', 'Type', 'Reason / Notes', 'Entered By', 'Amount'];
+    const rows = (ledgerData.entries || []).map(item => [
+      formatCsvDateTimeAMPM(item.timestamp),
+      item.transaction_type === 'FLOAT' ? 'CASH IN (FLOAT)' : 'CASH OUT (EXPENSE)',
+      `"${(item.notes || '').replace(/"/g, '""')}"`,
+      item.staff_name || 'Staff',
+      (item.amount || 0).toFixed(2)
+    ].join(','));
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(','), ...rows].join('\n');
+    const link = document.createElement("a");
+    link.setAttribute("href", encodeURI(csvContent));
+    link.setAttribute("download", `Petty_Cash_${startDate}_to_${endDate}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleDeleteLedgerEntry = async (entry) => {
+    if (!window.confirm(`Delete petty cash entry "${entry.notes}" (₹${entry.amount.toFixed(2)})?`)) return;
+    try {
+      await api.deleteLedgerEntry(entry.id);
+      await fetchAllData(startDate, endDate);
+    } catch (err) {
+      alert(err.response?.data?.detail || 'Failed to delete petty cash entry');
+    }
   };
 
   if (loading && salesData.transactions.length === 0) {
@@ -196,7 +235,7 @@ export default function Reports() {
                 salesData.transactions.map((tx, idx) => (
                   <tr key={idx} className="hover:bg-slate-50 odd:bg-white even:bg-slate-50/50">
                     <td className="px-6 py-4">
-                      {new Date(tx.created_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      {formatDateTimeAMPM(tx.created_at)}
                     </td>
                     <td className="px-6 py-4 text-slate-800">{tx.display_id}</td>
                     <td className="px-6 py-4">
@@ -343,7 +382,7 @@ export default function Reports() {
                 discountData.transactions.map((tx, idx) => (
                   <tr key={idx} className="hover:bg-slate-50 odd:bg-white even:bg-slate-50/50 border-l-4 border-l-transparent hover:border-l-red-500 transition-colors">
                     <td className="px-6 py-4">
-                      {new Date(tx.created_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      {formatDateTimeAMPM(tx.created_at)}
                     </td>
                     <td className="px-6 py-4 text-slate-800">{tx.display_id}</td>
                     <td className="px-6 py-4">
@@ -360,6 +399,86 @@ export default function Reports() {
               )}
             </tbody>
           </table></div>
+        </div>
+      </div>
+    </>
+  );
+
+  const renderPettyCash = () => (
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <div className="bg-white rounded-xl p-5 shadow border border-slate-200">
+          <div className="text-slate-500 font-bold text-xs uppercase mb-1">Cash In (Float)</div>
+          <div className="text-3xl font-black text-green-700">+₹{(ledgerData.total_float || 0).toFixed(2)}</div>
+        </div>
+        <div className="bg-white rounded-xl p-5 shadow border border-slate-200">
+          <div className="text-slate-500 font-bold text-xs uppercase mb-1">Cash Out (Expenses)</div>
+          <div className="text-3xl font-black text-red-600">-₹{(ledgerData.total_payout || 0).toFixed(2)}</div>
+        </div>
+        <div className="bg-white rounded-xl p-5 shadow border border-slate-200">
+          <div className="text-slate-500 font-bold text-xs uppercase mb-1">Cash Sales Recorded</div>
+          <div className="text-3xl font-black text-slate-800">₹{(ledgerData.total_cash_sales || 0).toFixed(2)}</div>
+        </div>
+        <div className="bg-gradient-to-br from-amber-500 to-amber-700 rounded-xl p-5 shadow text-white">
+          <div className="text-amber-100 font-bold text-xs uppercase mb-1">Expected Drawer Cash</div>
+          <div className="text-3xl font-black">₹{(ledgerData.expected_drawer_cash || 0).toFixed(2)}</div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl shadow border border-slate-200 overflow-hidden mb-8">
+        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
+          <h2 className="text-lg font-black text-slate-800">Petty Cash Ledger Entries</h2>
+          <div className="flex gap-2">
+            <button onClick={exportLedgerToCSV} className="flex items-center gap-1 bg-white border border-slate-300 hover:bg-slate-100 px-3 py-1.5 rounded text-xs font-bold text-slate-700 transition-colors">
+              <Download size={14} /> Export CSV
+            </button>
+          </div>
+        </div>
+        <div className="overflow-x-auto max-h-[60vh]">
+          <table className="w-full text-left text-sm text-slate-600 relative">
+            <thead className="bg-slate-100 text-slate-500 uppercase font-black text-xs sticky top-0 z-10 shadow-sm">
+              <tr>
+                <th className="px-6 py-3">Date & Time</th>
+                <th className="px-6 py-3">Type</th>
+                <th className="px-6 py-3">Reason / Notes</th>
+                <th className="px-6 py-3">Entered By</th>
+                <th className="px-6 py-3 text-right">Amount</th>
+                <th className="px-6 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 font-bold">
+              {(!ledgerData.entries || ledgerData.entries.length === 0) ? (
+                <tr>
+                  <td colSpan="6" className="px-6 py-8 text-center text-slate-400">No petty cash entries recorded in this period.</td>
+                </tr>
+              ) : (
+                ledgerData.entries.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50 odd:bg-white even:bg-slate-50/50">
+                    <td className="px-6 py-4">{formatDateTimeAMPM(item.timestamp)}</td>
+                    <td className="px-6 py-4">
+                      <span className={`px-2 py-1 rounded text-xs ${item.transaction_type === 'FLOAT' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                        {item.transaction_type === 'FLOAT' ? 'CASH IN (FLOAT)' : 'CASH OUT (EXPENSE)'}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 text-slate-800">{item.notes || 'Manual Entry'}</td>
+                    <td className="px-6 py-4 text-slate-500">{item.staff_name || 'Staff'}</td>
+                    <td className={`px-6 py-4 text-right ${item.transaction_type === 'FLOAT' ? 'text-green-700' : 'text-red-600'}`}>
+                      {item.transaction_type === 'FLOAT' ? '+' : '-'}₹{(item.amount || 0).toFixed(2)}
+                    </td>
+                    <td className="px-6 py-4 text-right">
+                      <button
+                        onClick={() => handleDeleteLedgerEntry(item)}
+                        className="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded transition-colors"
+                        title="Delete entry"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </>
@@ -443,6 +562,12 @@ export default function Reports() {
         >
           <Tag size={18} /> Discounts & Voids
         </button>
+        <button 
+          onClick={() => setActiveTab('petty_cash')}
+          className={`flex items-center gap-2 px-6 py-3 font-black text-sm transition-colors border-b-2 ${activeTab === 'petty_cash' ? 'border-amber-600 text-amber-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+        >
+          <Wallet size={18} /> Petty Cash & Drawer
+        </button>
       </div>
 
       {/* Tab Content */}
@@ -450,6 +575,7 @@ export default function Reports() {
         {activeTab === 'summary' && renderSalesSummary()}
         {activeTab === 'item_wise' && renderItemWise()}
         {activeTab === 'discounts' && renderDiscounts()}
+        {activeTab === 'petty_cash' && renderPettyCash()}
       </div>
 
     </div>

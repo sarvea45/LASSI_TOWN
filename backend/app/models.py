@@ -172,3 +172,17 @@ class RestaurantTable(Base):
     is_active = Column(Boolean, default=True)
     is_occupied = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class Note(Base):
+    __tablename__ = "notes"
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    title = Column(String, nullable=False)
+    content = Column(Text, nullable=False, default="")
+    category = Column(String, nullable=False, default="GENERAL")  # BOOKING | TASK | INSTRUCTION | GENERAL
+    due_label = Column(String, nullable=True, default="")
+    is_pinned = Column(Boolean, default=False)
+    is_done = Column(Boolean, default=False)
+    created_by = Column(String, nullable=True, default="")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import api from '../api';
 import useStore from '../store/useStore';
 import useMenuRealtime from '../hooks/useMenuRealtime';
-import { Plus, Settings2, Trash2, Edit2, Users, FileText, LayoutGrid, Printer, RefreshCw } from 'lucide-react';
+import { Plus, Settings2, Trash2, Edit2, Users, FileText, LayoutGrid, Printer, RefreshCw, ChevronDown } from 'lucide-react';
 
 export default function Settings() {
   const [products, setProducts] = useState([]);
@@ -39,6 +39,7 @@ export default function Settings() {
     resolved_printer: null
   });
   const [printerSaving, setPrinterSaving] = useState(false);
+  const [showAdvancedPrinter, setShowAdvancedPrinter] = useState(false);
 
   const [editingProduct, setEditingProduct] = useState(null);
   const [editFormData, setEditFormData] = useState({});
@@ -942,145 +943,163 @@ export default function Settings() {
       {settingsTab === 'PRINTER' && (() => {
         const activePrinterName = printerConfig.printer_name || printerConfig.resolved_printer;
         const activePrinterObj = printers.find(p => p.name === activePrinterName);
+        const isDirectReady = printerConfig.mode !== 'BROWSER' && Boolean(printerConfig.resolved_printer);
+        const hasIssue = Boolean(activePrinterObj?.port_warning || activePrinterObj?.is_offline);
         return (
-        <div className="flex-1 overflow-y-auto p-6 md:p-8 max-w-4xl mx-auto w-full space-y-6">
-          <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-6">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-blue-50 text-blue-600 rounded-lg">
-                <Printer size={24} />
-              </div>
-              <div>
-                <h2 className="text-xl font-black text-slate-800">Thermal Receipt Printer Setup</h2>
-                <p className="text-slate-500 text-sm font-medium">Print KOTs and Bills directly to your TVSE RP3200 Lite without saving PDF files</p>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-lg border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <div className="text-xs font-bold uppercase text-slate-500">Active Auto-Detected Printer</div>
-                <div className="text-base font-black text-slate-800">
-                  {activePrinterName ? activePrinterName : 'No physical thermal printer detected (using Browser fallback)'}
+        <div className="flex-1 overflow-y-auto p-6 md:p-8 max-w-2xl mx-auto w-full">
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 md:p-7 space-y-6">
+            {/* Simple Header + Ready Status */}
+            <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-5">
+              <div className="flex items-center gap-3.5">
+                <div className={`p-3 rounded-xl ${isDirectReady && !hasIssue ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-700'}`}>
+                  <Printer size={24} />
                 </div>
-                {activePrinterObj && (
-                  <div className="text-xs font-bold text-slate-500 mt-1">
-                    Port: <span className="text-slate-800">{activePrinterObj.port || 'Unknown'}</span> • Queued Jobs: <span className={activePrinterObj.jobs > 0 ? 'text-red-600' : 'text-slate-800'}>{activePrinterObj.jobs}</span> {activePrinterObj.is_offline ? '• OFFLINE' : ''}
-                  </div>
-                )}
+                <div>
+                  <h2 className="text-xl font-black text-slate-900">Receipt Printer</h2>
+                  <p className="text-sm font-semibold text-slate-500">
+                    {activePrinterName ? activePrinterName : 'Browser Print'}
+                  </p>
+                </div>
               </div>
-              <span className={`px-3 py-1 rounded-full text-xs font-black self-start sm:self-center ${
-                printerConfig.mode !== 'BROWSER' && printerConfig.resolved_printer
+              <span className={`px-3.5 py-1.5 rounded-full text-xs font-black shrink-0 ${
+                hasIssue
+                  ? 'bg-red-100 text-red-700'
+                  : isDirectReady
                   ? 'bg-green-100 text-green-700'
                   : 'bg-amber-100 text-amber-800'
               }`}>
-                {printerConfig.mode !== 'BROWSER' && printerConfig.resolved_printer ? 'DIRECT PRINT READY' : 'BROWSER DIALOG MODE'}
+                {hasIssue ? 'Check Printer' : isDirectReady ? 'Ready' : 'Browser Mode'}
               </span>
             </div>
 
+            {/* Only surface warning when there is an actual printer/port problem */}
             {activePrinterObj?.port_warning && (
-              <div className="p-4 bg-red-50 border border-red-300 rounded-lg text-sm text-red-800 font-bold">
+              <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 font-bold">
                 ⚠️ {activePrinterObj.port_warning}
               </div>
             )}
 
+            {/* Clean Core Settings */}
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Select Windows Printer</label>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Printer</label>
                 <select
                   value={printerConfig.printer_name || ''}
                   onChange={(e) => setPrinterConfig({ ...printerConfig, printer_name: e.target.value })}
-                  className="w-full border border-slate-300 rounded-lg p-3 font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full border border-slate-300 rounded-xl p-3 font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="">Auto-Detect Thermal Printer (Recommended)</option>
+                  <option value="">Auto-Detect Thermal Printer</option>
                   {printers.map(p => (
                     <option key={p.name} value={p.name}>
-                      {p.name} ({p.port || 'no port'}) {p.is_recommended ? '— [Thermal Recommended]' : p.is_virtual ? '— [Virtual / PDF]' : ''}
+                      {p.name}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Printing Mode</label>
-                  <select
-                    value={printerConfig.mode || 'AUTO'}
-                    onChange={(e) => setPrinterConfig({ ...printerConfig, mode: e.target.value })}
-                    className="w-full border border-slate-300 rounded-lg p-3 font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="AUTO">Auto (Direct Thermal if connected, otherwise Browser)</option>
-                    <option value="DIRECT">Direct Thermal Only (Always print straight to printer)</option>
-                    <option value="BROWSER">Browser Print Dialog Only</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Driver Engine (Try Switching if Blank/No Print)</label>
-                  <select
-                    value={printerConfig.print_engine || 'GDI'}
-                    onChange={(e) => setPrinterConfig({ ...printerConfig, print_engine: e.target.value })}
-                    className="w-full border border-slate-300 rounded-lg p-3 font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="GDI">Windows Driver (GDI) — Recommended for TVSE RP3200 Lite</option>
-                    <option value="RAW">Raw ESC/POS Pass-Through</option>
-                  </select>
-                </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Print Method</label>
+                <select
+                  value={printerConfig.mode || 'AUTO'}
+                  onChange={(e) => setPrinterConfig({ ...printerConfig, mode: e.target.value })}
+                  className="w-full border border-slate-300 rounded-xl p-3 font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="AUTO">Automatic (Direct Thermal, Browser Fallback)</option>
+                  <option value="DIRECT">Direct Thermal Printer Only</option>
+                  <option value="BROWSER">Browser Print Dialog</option>
+                </select>
               </div>
 
-              <div className="flex flex-col sm:flex-row flex-wrap gap-4 pt-2">
-                <label className="flex items-center gap-2 font-bold text-sm text-slate-700 cursor-pointer">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <label className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 bg-slate-50 font-bold text-sm text-slate-800 cursor-pointer hover:bg-slate-100 transition-colors">
+                  <span>Auto-Cut Paper</span>
                   <input
                     type="checkbox"
                     checked={Boolean(printerConfig.auto_cut)}
                     onChange={(e) => setPrinterConfig({ ...printerConfig, auto_cut: e.target.checked })}
-                    className="w-4 h-4"
+                    className="w-4 h-4 accent-blue-600"
                   />
-                  Auto-Cut Paper After Print
                 </label>
-                <label className="flex items-center gap-2 font-bold text-sm text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(printerConfig.force_gdi_cut)}
-                    onChange={(e) => setPrinterConfig({ ...printerConfig, force_gdi_cut: e.target.checked })}
-                    className="w-4 h-4"
-                  />
-                  Force Hardware Cut Between Slips (GDI)
-                </label>
-                <label className="flex items-center gap-2 font-bold text-sm text-slate-700 cursor-pointer">
+                <label className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 bg-slate-50 font-bold text-sm text-slate-800 cursor-pointer hover:bg-slate-100 transition-colors">
+                  <span>Open Cash Drawer</span>
                   <input
                     type="checkbox"
                     checked={Boolean(printerConfig.open_drawer)}
                     onChange={(e) => setPrinterConfig({ ...printerConfig, open_drawer: e.target.checked })}
-                    className="w-4 h-4"
+                    className="w-4 h-4 accent-blue-600"
                   />
-                  Kick Cash Drawer on Cash Bill
                 </label>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-3 pt-2 border-t border-slate-200">
+            {/* Primary Actions */}
+            <div className="flex flex-wrap gap-3 pt-2">
               <button
                 onClick={handleSavePrinterConfig}
                 disabled={printerSaving}
-                className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-bold py-2.5 px-6 rounded-lg shadow-sm"
+                className="flex-1 min-w-[160px] bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-bold py-3 px-6 rounded-xl shadow-sm transition-colors"
               >
-                {printerSaving ? 'Saving...' : 'Save Printer Settings'}
+                {printerSaving ? 'Saving...' : 'Save Settings'}
               </button>
               <button
                 onClick={handleTestPrint}
-                className="bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 px-6 rounded-lg shadow-sm flex items-center gap-2"
+                className="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-xl shadow-sm flex items-center justify-center gap-2 transition-colors"
               >
                 <Printer size={18} /> Test Print
               </button>
-              <button
-                onClick={handleClearQueue}
-                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2.5 px-5 rounded-lg shadow-sm"
-              >
-                Clear Print Queue
-              </button>
             </div>
 
-            <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 font-semibold leading-relaxed">
-              Tip: If Test Print says sent but nothing comes out of the printer: (1) Keep <strong>Windows Driver (GDI)</strong> selected and click Save, or (2) Check the <strong>Port</strong> above—if it says <code>LPT1:</code> instead of <code>USB001</code>/<code>USB002</code>, open Windows <em>Printers &amp; Scanners → TVSE RP3200 Lite → Printer Properties → Ports</em> and tick the <code>USB</code> virtual printer port.
+            {/* Optional Collapsible Advanced Section */}
+            <div className="border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedPrinter(prev => !prev)}
+                className="w-full flex items-center justify-between text-xs font-bold text-slate-400 hover:text-slate-700 py-1 transition-colors"
+              >
+                <span>Advanced Options &amp; Troubleshooting</span>
+                <ChevronDown size={16} className={`transition-transform ${showAdvancedPrinter ? 'rotate-180' : ''}`} />
+              </button>
+
+              {showAdvancedPrinter && (
+                <div className="mt-3 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Driver Engine</label>
+                    <select
+                      value={printerConfig.print_engine || 'GDI'}
+                      onChange={(e) => setPrinterConfig({ ...printerConfig, print_engine: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-sm font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="GDI">Windows Driver (GDI)</option>
+                      <option value="RAW">Raw ESC/POS Pass-Through</option>
+                    </select>
+                  </div>
+
+                  <label className="flex items-center justify-between font-bold text-xs text-slate-700 cursor-pointer">
+                    <span>Force Hardware Cut Between KOT &amp; Bill (GDI)</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(printerConfig.force_gdi_cut)}
+                      onChange={(e) => setPrinterConfig({ ...printerConfig, force_gdi_cut: e.target.checked })}
+                      className="w-4 h-4 accent-blue-600"
+                    />
+                  </label>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 text-xs text-slate-500 font-semibold">
+                    <span>
+                      {activePrinterObj
+                        ? `Port: ${activePrinterObj.port || 'Unknown'} • Queue: ${activePrinterObj.jobs}`
+                        : 'No physical port detected'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleClearQueue}
+                      className="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold py-1.5 px-3 rounded-lg"
+                    >
+                      Clear Queue
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

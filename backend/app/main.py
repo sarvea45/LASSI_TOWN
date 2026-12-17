@@ -8,9 +8,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from sqlalchemy import text
-from .routers import auth_router, menu_router, shift_router, order_router, reports_router, users_router, ledger_router, tables_router, printer_router
+from .routers import auth_router, menu_router, shift_router, order_router, reports_router, users_router, ledger_router, tables_router, printer_router, notes_router
 from .database import engine, Base, SessionLocal
-from .models import User, RoleEnum, Product, ProductVariant, RestaurantTable
+from .models import User, RoleEnum, Product, ProductVariant, RestaurantTable, Note
 from .auth import get_password_hash
 from .seed import auto_seed_database
 
@@ -35,6 +35,7 @@ app.include_router(ledger_router.router)
 app.include_router(tables_router.router, prefix="/api/tables")
 app.include_router(tables_router.router, prefix="/tables")
 app.include_router(printer_router.router)
+app.include_router(notes_router.router)
 
 def wait_for_db(max_retries=30, delay=1):
     """Wait for database to be reachable before bootstrapping."""

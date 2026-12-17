@@ -22,6 +22,17 @@ api.interceptors.request.use(config => {
   return config;
 });
 
+api.interceptors.response.use(
+  response => response,
+  error => {
+    const reqUrl = error?.config?.url || '';
+    if (error?.response?.status === 401 && !reqUrl.includes('/api/auth/login')) {
+      useStore.getState().clearAuth();
+    }
+    return Promise.reject(error);
+  }
+);
+
 
 // Menu & Realtime Helpers
 api.getBaseUrl = getBaseUrl;
@@ -48,5 +59,17 @@ api.testPrint = (printerName, printEngine) => api.post('/api/printer/test', { pr
 api.clearPrintQueue = (printerName) => api.post('/api/printer/clear-queue', { printer_name: printerName || null });
 api.printKOTDirect = (payload) => api.post('/api/printer/kot', payload);
 api.printBillDirect = (payload) => api.post('/api/printer/bill', payload);
+
+// Petty Cash / Ledger Helpers
+api.getLedgerEntries = (startDate, endDate) => api.get('/api/ledger', { params: { start_date: startDate, end_date: endDate } });
+api.addLedgerEntry = (payload) => api.post('/api/ledger', payload);
+api.deleteLedgerEntry = (id) => api.delete(`/api/ledger/${id}`);
+
+// Notepad / Bookings / Tasks Helpers
+api.getNotes = () => api.get('/api/notes');
+api.createNote = (payload) => api.post('/api/notes', payload);
+api.updateNote = (id, payload) => api.put(`/api/notes/${id}`, payload);
+api.toggleNote = (id, payload) => api.patch(`/api/notes/${id}/toggle`, payload);
+api.deleteNote = (id) => api.delete(`/api/notes/${id}`);
 
 export default api;

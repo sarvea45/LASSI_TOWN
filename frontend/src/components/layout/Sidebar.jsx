@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Home, MonitorDot, FileText, Settings, LogOut } from 'lucide-react';
+import { Home, MonitorDot, FileText, Settings, LogOut, StickyNote } from 'lucide-react';
 import useStore from '../../store/useStore';
 
 export default function Sidebar() {
@@ -9,6 +9,7 @@ export default function Sidebar() {
   const links = [
     { to: '/', icon: <Home size={22} />, label: 'Home' },
     { to: '/pos', icon: <MonitorDot size={22} />, label: 'Billing' },
+    { to: '/notes', icon: <StickyNote size={22} />, label: 'Notes' },
     { to: '/reports', icon: <FileText size={22} />, label: 'Reports' },
     { to: '/settings', icon: <Settings size={22} />, label: 'Settings' }
   ];

@@ -8,6 +8,7 @@ import Dashboard from './pages/Dashboard';
 import POS from './pages/POS';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
+import Notes from './pages/Notes';
 
 function App() {
   const auth = useStore(state => state.auth);
@@ -24,6 +25,7 @@ function App() {
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/pos" element={<POS />} />
+            <Route path="/notes" element={<Notes />} />
             <Route 
               path="/reports" 
               element={

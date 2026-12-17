@@ -6,6 +6,7 @@ from datetime import datetime, date, timedelta
 from ..database import get_db
 from ..models import Order, OrderItem, ProductVariant, Product, User
 from ..auth import get_current_user
+from .order_router import to_utc_iso, local_naive_to_utc_naive
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -16,8 +17,8 @@ def get_item_wise_sales(start_date: str = None, end_date: str = None, db: Sessio
     if not end_date:
         end_date = date.today().isoformat()
         
-    start_dt = datetime.strptime(start_date, "%Y-%m-%d")
-    end_dt = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1)
+    start_dt = local_naive_to_utc_naive(datetime.strptime(start_date, "%Y-%m-%d"))
+    end_dt = local_naive_to_utc_naive(datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1))
     
     # Join OrderItem -> Order and OrderItem -> ProductVariant -> Product
     results = (
@@ -52,8 +53,8 @@ def get_discounts_reports(start_date: str = None, end_date: str = None, db: Sess
     if not end_date:
         end_date = date.today().isoformat()
         
-    start_dt = datetime.strptime(start_date, "%Y-%m-%d")
-    end_dt = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1)
+    start_dt = local_naive_to_utc_naive(datetime.strptime(start_date, "%Y-%m-%d"))
+    end_dt = local_naive_to_utc_naive(datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1))
     
     orders = (
         db.query(Order)
@@ -69,7 +70,7 @@ def get_discounts_reports(start_date: str = None, end_date: str = None, db: Sess
     transactions = [
         {
             "display_id": o.display_id,
-            "created_at": o.created_at.isoformat(),
+            "created_at": to_utc_iso(o.created_at),
             "type": "NC" if o.is_nc else "DISCOUNT",
             "amount_lost": float(o.subtotal + o.tax_total) if o.is_nc else float(o.discount_amount),
             "original_amount": float(o.subtotal + o.tax_total)
